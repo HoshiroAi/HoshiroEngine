@@ -25,10 +25,10 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-TAG = 'v0.3.2-beta.2'
-NAME = 'HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86'
+TAG = 'v0.4.12-beta.1'
+NAME = 'HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86'
 BASE = 'https://github.com/HoshiroAi/HoshiroEngine/releases/download/' + TAG
-SHA256 = '42d0ce85f93dd778806fa8caf074c501b72e0dc1b00e310744eb103a6338665e'
+SHA256 = '18b2eb124a39f60bd47ad7c2c308e5cfb491dce4cfe48b0904377cda65ffbbec'
 KEY = b"""-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvWtXkUsiX/H8Y19yXY5h
 uXpJ8BEqwReYLMy5ASTJpADp5rDGUpWkOHO9hzeEbISkUFhMhdjCZnfDFDUhjADy
@@ -545,10 +545,10 @@ def install(tmp, archive):
     key = tmp / 'hoshiro.pub'
     key.write_bytes(KEY)
     if archive is None:
-        print('Загружаю HoshiroEngine 0.3.2 beta 2 с GitHub (465 МиБ)…', flush=True)
+        print('Загружаю HoshiroEngine 0.4.12-beta.1 с GitHub (437 МиБ)…', flush=True)
         archive = tmp / (NAME + '.tar')
         download(NAME + '.tar.sig', str(archive) + '.sig', 4096)
-        download(NAME + '.tar', archive, 487270400)
+        download(NAME + '.tar', archive, 458065920)
     signature = Path(str(archive) + '.sig')
     require(archive.is_file() and signature.is_file(), 'Нужны файлы .tar и .tar.sig в одном каталоге.')
     print('Проверяю SHA-256 и подпись пакета…', flush=True)
@@ -607,7 +607,7 @@ def main():
         print('Проверяю файлы модели. Это может занять несколько минут…', flush=True)
         sp.run([CLI, 'import', args.models], check=True)
     elif args.no_models or (not args.model_only and not os.isatty(3)):
-        print('Подключить модель позже можно командой sh hoshiro-install.sh --model-only')
+        print('Подключить модель позже можно командой sh install.sh --model-only')
         return
     else:
         with os.fdopen(3, 'r') as answers:
@@ -617,7 +617,7 @@ def main():
                 if not line:raise EOFError()
                 return line.rstrip('\n')
             if not pull_weights(ask=ask, first_step=1 if args.model_only else 2):
-                print('Продолжить можно командой sh hoshiro-install.sh --model-only')
+                print('Продолжить можно командой sh install.sh --model-only')
                 return
     if not CLI.is_file():
         return
@@ -628,7 +628,7 @@ def main():
 try:
     main()
 except (EOFError, KeyboardInterrupt):
-    sys.exit('Подключение прервано. Продолжить можно командой sh hoshiro-install.sh --model-only')
+    sys.exit('Подключение прервано. Продолжить можно командой sh install.sh --model-only')
 except (OSError, ValueError, KeyError, tarfile.TarError, sp.SubprocessError) as error:
     sys.exit('HoshiroEngine. ' + str(error))
 PY

@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Локальный запуск Qwen4 Mid с DFlash2 на GeForce RTX 30</strong><br>
-  Linux x86-64 &nbsp;·&nbsp; 0.3.2 beta 2 &nbsp;·&nbsp; Веб-чат, терминал и API
+  Linux x86-64 &nbsp;·&nbsp; 0.4.12 beta 1 &nbsp;·&nbsp; Веб-чат, терминал и API
 </p>
 
 <p align="center">
@@ -10,19 +10,24 @@
   <a href="#weights">Файлы модели</a> &nbsp;·&nbsp;
   <a href="#api">API</a> &nbsp;·&nbsp;
   <a href="#offline">Установка без сети</a> &nbsp;·&nbsp;
-  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.3.2-beta.2">Скачать релиз</a>
+  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.4.12-beta.1">Скачать релиз</a>
 </p>
 
-**HoshiroEngine — самописный движок для локального запуска языковых моделей.**
-Я разработал первую версию на RTX 3060 с 12 ГиБ видеопамяти.
-Теперь поддерживаются **все настольные GeForce RTX 30 от RTX 3050 до RTX 3090 Ti**.
-Мастер определяет видеокарту и подбирает размер кеша по свободной видеопамяти
-и оперативной памяти. На RTX 3060 12 ГиБ я проверил работу на реальном ПК.
-[Остальные профили](#requirements) пока экспериментальные.
+**HoshiroEngine — самописный движок для локального запуска Qwen4 Mid.**
+Я разработал его на GeForce RTX 3060 с 12 ГиБ. Две части модели и ускоритель
+DFlash2 занимают около 29,7 ГБ на диске. Чтобы они работали на одной карте,
+движок хранит часть весов экспертов в оперативной памяти и подгружает их
+в видеопамять по мере необходимости.
 
-Файлы Qwen4 Mid и DFlash2 вместе занимают около 29,7 ГБ. Чтобы запустить
-обе модели на одной карте, движок держит часть весов в оперативной памяти
-и переносит их на GPU по мере необходимости.
+**В версии 0.4.12** я разделил загрузку весов, планирование и вычисления.
+Теперь сервер сверяет файлы модели во время загрузки. Короткие сообщения
+разбирает уже загруженный токенизатор. В чате можно отдать ответу весь
+остаток контекста. [Обновление с 0.3.2](#upgrade) сохраняет подключённые веса.
+
+Установщик подбирает настройки для **всех настольных GeForce RTX 30
+от RTX 3050 до RTX 3090 Ti**. На RTX 3060 с 12 ГиБ я проверил запуск
+и генерацию. Для [остальных карт](#requirements) проверен расчёт памяти,
+их профили пока экспериментальные.
 
 ## Как устроен движок
 
@@ -47,7 +52,8 @@
   При расхождении движок отбрасывает неподтверждённое продолжение
   и восстанавливает состояние модели.
 
-Для отдельных вычислений ядро использует **GGML из llama.cpp** и **NVIDIA cuBLAS**.
+В состав ядра входит реализация GDN из **GGML проекта llama.cpp**.
+Для части матричных операций движок использует библиотеку **NVIDIA cuBLAS**.
 Запуском модели управляет HoshiroEngine. Отдельный сервер llama.cpp,
 компилятор и полный CUDA Toolkit не нужны.
 
@@ -68,7 +74,7 @@
 Для вычислений нужна одна настольная NVIDIA GeForce RTX 30 и [совместимая система](#requirements).
 Веса [Qwen4 Mid и DFlash2](#weights) занимают около 29,7 ГБ. Мастер спросит,
 скачать их или использовать уже имеющиеся файлы. При обновлении остановите
-сервер и запустите мастер заново. Для уже подключённых весов выберите поиск на ПК.
+сервер и выполните [два шага обновления](#upgrade).
 
 <a id="linux"></a>
 ### Linux
@@ -76,13 +82,15 @@
 **Запустите установщик** в обычном терминале без `sudo`.
 
 ```sh
-curl -fsSL https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/install.sh -o hoshiro-install.sh && sh hoshiro-install.sh
+curl -fLsS https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/install.sh -o hoshiro-install.sh &&
+  echo "855a1a5a84a537793071de7fb8ed38a44ec14931d64a35f3ddc66645958a698a  hoshiro-install.sh" | sha256sum -c - &&
+  sh hoshiro-install.sh
 ```
 
 Мастер проведёт вас через три шага.
 
 1. **HoshiroEngine.** Установщик проверит систему, скачает пакет движка
-   (465 МиБ), сверит SHA-256 и подпись, затем установит программу в `~/.local/bin`.
+   (437 МиБ), сверит SHA-256 и подпись, затем установит программу в `~/.local/bin`.
 2. **Qwen4 Mid.** Выберите загрузку двух частей с Hugging Face (29,33 ГБ)
    или укажите папку с ними. Можно указать одну часть, если вторая лежит рядом.
 3. **DFlash2 Q6_K.** Отдельно выберите загрузку (335 МБ) или укажите
@@ -125,10 +133,29 @@ sh hoshiro-install.sh --models "/путь/к/весам"
 
 </details>
 
+<a id="upgrade"></a>
+### Обновление с 0.3.2 на Linux
+
+1. Остановите работающий сервер сочетанием Ctrl+C.
+2. Загрузите **новый мастер** и запустите его без повторной настройки моделей.
+   В 0.4.12 изменился состав файлов, поэтому старый клиент отклоняет новый архив.
+
+```sh
+curl -fLsS https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/install.sh -o hoshiro-install.sh &&
+  echo "855a1a5a84a537793071de7fb8ed38a44ec14931d64a35f3ddc66645958a698a  hoshiro-install.sh" | sha256sum -c - &&
+  sh hoshiro-install.sh --no-models
+```
+
+Проверьте версию командой `~/.local/bin/hoshiro --version` и запустите
+`~/.local/bin/hoshiro serve`. Если модель лежит в другом каталоге,
+используйте прежнее значение `HOSHIRO_MODELS`. Доверенный ключ и список
+файлов сохраняются. Если ключ не совпадает, остановите установку.
+Для возврата остановите сервер и выполните `~/.local/bin/hoshiro rollback`.
+
 <a id="windows"></a>
 ### Windows
 
-1. Скачайте [HoshiroEngine-Windows.zip](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/HoshiroEngine-Windows.zip),
+1. Скачайте [HoshiroEngine-Windows.zip](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/HoshiroEngine-Windows.zip),
    распакуйте архив и откройте **install.cmd**. Нужен PowerShell 5.1 или новее с разрешением на запуск сценариев.
 2. Для установки на этом ПК выберите **1**. Нужен уже настроенный дистрибутив
    [WSL2 с systemd](https://learn.microsoft.com/windows/wsl/systemd) по умолчанию.
@@ -148,7 +175,9 @@ sh hoshiro-install.sh --models "/путь/к/весам"
 В Терминале выполните команду для установки клиента.
 
 ```sh
-curl -fsSL https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/install-macos.command -o install-macos.command && sh install-macos.command
+curl -fLsS https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/install-macos.command -o install-macos.command &&
+  echo "138ac87d8f6f01eddcedf23a8529ecb19cf5fea88a6f0f798dc1007e1cc837c9  install-macos.command" | shasum -a 256 -c - &&
+  sh install-macos.command
 ```
 
 Выберите установку на Linux-ПК или подключение к работающему серверу.
@@ -239,15 +268,26 @@ curl -fsS http://127.0.0.1:8080/v1/chat/completions \
 | `POST /v1/chat/completions` | Передать историю диалога |
 | `POST /v1/completions` | Продолжить текст |
 
-Для потоковых ответов SSE добавьте `"stream": true`. Бета обрабатывает один
-текстовый запрос за раз и выбирает наиболее вероятный токен. Контекст ограничен
-4096 токенами на запрос и ответ вместе. На вход доступно до 3968 токенов
-с учётом разметки. Поддержки изображений и вызова инструментов пока нет.
+Для потоковых ответов SSE добавьте `"stream": true`. Сервер принимает один
+запрос генерации за раз. Если он занят, второй запрос получает HTTP 429.
+Сейчас доступна работа с текстом и жадный выбор токенов.
+
+**В контекст из 4096 токенов входят история, шаблон чата и резерв на ответ.**
+Веб-чат при необходимости уменьшит лимит ответа. В API по умолчанию нужен
+запас на весь `max_tokens` или `max_completion_tokens`. Если места не хватает,
+сервер вернёт HTTP 400. В `/v1/chat/completions` можно передать
+`"fit_context": true`, чтобы автоматически использовать оставшееся место.
+Длинную историю, которая сама исчерпала контекст, нужно сократить.
+
+Глубина DFlash2 выбирается автоматически. Для ручной настройки API принимает
+`draft_depth` от 0 до 3. При 0 модель выдаёт токены последовательно.
+В статистику выдачи входят внутренние токены рассуждения, поэтому первый
+видимый фрагмент может прийти позже первого вычисленного токена.
 
 <a id="requirements"></a>
 ## Системные требования
 
-| Компонент | Для 0.3.2 beta 2 |
+| Компонент | Для 0.4.12 beta 1 |
 | --- | --- |
 | Видеокарта | Одна настольная GeForce RTX 30, SM 8.6, от 6 ГиБ VRAM |
 | Драйвер | NVIDIA 620.85.02 или новее с NVML и `nvidia-smi` |
@@ -273,26 +313,32 @@ curl -fsS http://127.0.0.1:8080/v1/chat/completions \
 
 Аппаратные испытания проводились на RTX 3060 12 ГиБ с Omarchy (Arch Linux).
 Для остальных конфигураций проверен расчёт памяти. Ноутбучные GPU, несколько GPU
-и другие серии не поддерживаются в этой сборке. Чистые установки Ubuntu и Debian
-ещё требуют проверки.
+и другие серии не поддерживаются в этой сборке. Установку и выбор профиля я также
+проверил в изолированных окружениях Ubuntu 24.04 и Debian 13
+с ядром Linux, драйвером и пользовательским сеансом основной системы.
 
 <a id="offline"></a>
 ## Установка без сети
 
 Сохраните [текущий установщик](install.sh) и два файла со страницы
-[релиза](https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.3.2-beta.2).
+[релиза](https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.4.12-beta.1).
 Перенесите их на целевой компьютер и выполните команду в этом каталоге.
 На шагах подключения весов выбирайте локальные файлы.
 
-- [install.sh](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/install.sh)
-- [HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86.tar](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86.tar)
-- [HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86.tar.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86.tar.sig)
+- [install.sh](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/install.sh)
+- [HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar)
+- [HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar.sig)
 
 ```sh
-sh install.sh --archive HoshiroEngine-0.3.2-beta.2-linux-x86_64-sm86.tar
+sh install.sh --archive HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar
 ```
 
 Установщик проверяет архив по встроенным ключу и контрольной сумме.
+Отпечаток SHA-256 файла `hoshiro.pub` совпадает с версией 0.3.2.
+
+```text
+5707fc821e2fc377c9783c5a437d607260e0984afaa820bca023eb9844e325ef
+```
 Для самостоятельной проверки в репозитории есть [открытый ключ](hoshiro.pub)
 и [SHA256SUMS](SHA256SUMS). Архив GitHub **Source code** содержит только открытую часть проекта.
 

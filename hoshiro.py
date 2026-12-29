@@ -31,10 +31,47 @@ INDEX=STORE/'mid.json'
 CHANNELS=('stable','beta','nightly')
 FILES={'hoshiro.py','hoshiro_api.py','LICENSE','NOTICE','README.md','sbom.json','notes.md'}
 
-LIBS=['libpcre2-8.so.0', 'libcrypto.so.4', 'libstdc++.so.6', 'libgcc_s.so.1', 'libgomp.so.1', 'libggml-base.so.1', 'libggml-cuda.so.1', 'libcudart.so.13', 'libcublas.so.13', 'libcublasLt.so.13']
+LIBS='''libpcre2-8.so.0 libcrypto.so.4 liburing.so.2 libstdc++.so.6 libgcc_s.so.1
+libz.so.1 libbrotlienc.so.1 libbrotlidec.so.1 libbrotlicommon.so.1 libzstd.so.1 libgomp.so.1
+libggml-base.so.1 libggml-cuda.so.1 libcudart.so.13 libcublas.so.13 libcublasLt.so.13'''.split()
 NATIVE=set(LIBS)|{'runtime','dflash','hoshiro-tokenizer','chat_timings.py','NOTICE-runtime',
                   'index.html','app.js','style.css'}
-EXECUTABLES={'hoshiro.py','runtime','dflash','hoshiro-tokenizer'}
+EXECUTABLES={'hoshiro.py','runtime','dflash','hoshiro-tokenizer','hoshiro-mid-cli'}
+
+
+def mid_weight_verification():
+    # Только поставляемая пара reader Mid + DFlash2 умеет проверять все
+    # три отпечатка на тех же дескрипторах до открытия сессии.
+    return dict(stage='mid-before-ready-v1',sha256=[digest for _,_,digest in WEIGHTS])
+
+
+MODULAR={'hoshiro-mid-cli','sm86_guard.py','mid_transport.py'}
+# У прежней беты свой список. В ней libcrypto собрана без сжатия, а
+# чтение файлов не требует liburing. Состав старого nightly не меняем.
+BETA_EXTRA={'liburing.so.2','libz.so.1','libbrotlienc.so.1','libbrotlidec.so.1',
+            'libbrotlicommon.so.1','libzstd.so.1'}
+
+
+def package_files(meta):
+    """Манифест выбирает один полный набор. Имена из архива не расширяют список."""
+    layout=meta.get('runtime_layout')
+    beta=meta.get('channel')=='beta'
+    if 'weight_verification' in meta:
+        require(layout=='mid-modular-v1' and meta['weight_verification']==mid_weight_verification(),
+                'Неизвестный протокол проверки весов')
+    if 'runtime_layout' not in meta:
+        if meta['backend']=='client':return FILES
+        require(meta['backend']=='sm86','Неизвестный backend')
+        return FILES|(NATIVE-BETA_EXTRA if beta else NATIVE)
+    require(layout=='mid-modular-v1' and meta['backend']=='sm86' and
+            meta.get('memory_policy')==MID_POLICY and meta.get('channel') in ('nightly','beta'),
+            'Неизвестная компоновка пакета')
+    external={'liburing.so.2','libggml-base.so.1','libggml-cuda.so.1','libgomp.so.1','dflash'}
+    if beta:
+        require('weight_verification' in meta and all(meta.get(k)==v for k,v in mid_metadata().items()),
+                'Требуется проверенный профиль beta с контролем весов до запуска')
+        external.update(BETA_EXTRA)
+    return FILES|(NATIVE-external)|MODULAR
 
 class LocalOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
@@ -229,27 +266,39 @@ def describe(report):
               f"{p['min_available_mib']} МиБ, свободно от {p['min_free_mib']} МиБ")
     print(report['reason'] or 'Проверка памяти пройдена. Перед запуском ресурсы проверяются повторно.')
 
-def serve_command(binary,paths,meta,info):
-    plan=compatible(info,meta)
+def serve_command(binary,paths,meta,info,slots=None,profiles=()):
+    if slots is not None or profiles:
+        require(meta.get('runtime_layout')=='mid-modular-v1','Для --slots и --tune нужен модульный runtime')
+    plan=compatible(info,meta,slots)
     argv=['systemd-run','--user','--scope','--collect','--quiet',
           '-p',f"MemoryHigh={plan['high_mib']}M",'-p',f"MemoryMax={plan['max_mib']}M",
           '-p','MemorySwapMax=0',str(binary),'serve','--host','127.0.0.1',*paths]
     if 'memory_policy' in meta:
         argv.append(str(plan['slots']))
+    for path in profiles:
+        path=Path(path).expanduser().resolve(strict=True)
+        require(path.is_file() and path.stat().st_size<=32768,'Ожидается файл TunePack до 32 КиБ')
+        argv.extend(['--tune',str(path)])
     return argv
 
-def runtime():
+def verified_runtime():
     require((HERE/'runtime').is_file(),'В пакете только клиент. Для генерации нужен проверенный runtime.')
-    a=read(HERE/'manifest.json')
+    with (HERE/'manifest.json').open('rb') as f:
+        data=f.read(65537)
+    require(len(data)<=65536,'Превышен размер манифеста')
+    sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',
+            HERE/'manifest.sig'],input=data,check=True,stdout=sp.DEVNULL)
+    a=json.loads(data)
     require(a['backend']=='sm86','Неизвестный backend')
     compatible(machine(),a)
-    sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',
-            HERE/'manifest.sig',HERE/'manifest.json'],check=True,stdout=sp.DEVNULL)
-    require(set(a['files'])==FILES|NATIVE,'Неполная сборка')
+    require(set(a['files'])==package_files(a),'Неполная сборка')
     for name,meta in a['files'].items():
         f=HERE/name
         require(not f.is_symlink() and sha(f)==meta['sha256'],'Изменён файл '+name)
-    return HERE/'runtime'
+    return HERE/'runtime',a
+
+def runtime():
+    return verified_runtime()[0]
 
 def select(target):
     # current заменяется одним rename на том же разделе.
@@ -524,7 +573,7 @@ def install(source,key,channel):
         version(v)
         install_profile(machine(),a)
         files=a['files']
-        require(set(files)==(FILES if a['backend']=='client' else FILES|NATIVE),'Неожиданный состав пакета')
+        require(set(files)==package_files(a),'Неожиданный состав пакета')
         archive='hoshiro.tar.gz'
         size=sum(z['size'] for z in files.values())
         require(shutil.disk_usage(ROOT).free>=size+a['size']+1048576,'Недостаточно места')
@@ -559,7 +608,13 @@ def install(source,key,channel):
             old=read(current/'manifest.json')
             require(version(v)>=version(old['version']),'Понижение версии возможно только через rollback')
         if dst.exists():
-            require(sha(dst/'manifest.json')==sha(manifest),'Подмена версии')
+            require(not dst.is_symlink() and (dst/'manifest.json').is_file() and
+                    not (dst/'manifest.json').is_symlink() and sha(dst/'manifest.json')==sha(manifest),
+                    'Подмена версии')
+            require(not (dst/'manifest.sig').is_symlink() and (dst/'manifest.sig').is_file() and
+                    sp.run(['openssl','dgst','-sha256','-verify',key,'-signature',dst/'manifest.sig',
+                            dst/'manifest.json'],capture_output=True).returncode==0,
+                    'Повреждена подпись установленной версии')
             verify(dst)
         else:stage.rename(dst)
         if not pinned.exists():save(pinned,key.read_bytes())
@@ -586,15 +641,32 @@ def register(folder):
     STORE.mkdir(parents=True,exist_ok=True)
     save(INDEX,json.dumps(paths).encode())
 
-def paths_checked():
+def registered_files():
+    # Ранняя проверка расположения и размеров. На этом этапе содержимое
+    # не считается проверенным и не может публиковаться как готовая модель.
     require(INDEX.is_file(),'Сначала импортируйте модель')
     paths=read(INDEX)
     require(isinstance(paths,list) and len(paths)==len(WEIGHTS),'Повреждена регистрация модели')
-    for path,(_,size,digest) in zip(paths,WEIGHTS):
+    for path,(_,size,_) in zip(paths,WEIGHTS):
+        require(isinstance(path,str),'Повреждена регистрация модели')
         f=Path(path)
-        require(f.is_absolute() and f.is_file() and f.stat().st_size==size and sha(f)==digest,
+        require(f.is_absolute() and f.is_file() and f.stat().st_size==size,
                 'Изменены файлы модели. Проверьте весовые файлы и повторите импорт.')
     return paths
+
+def paths_checked():
+    paths=registered_files()
+    for path,(_,_,digest) in zip(paths,WEIGHTS):
+        require(sha(Path(path))==digest,'Изменены файлы модели. Проверьте весовые файлы и повторите импорт.')
+    return paths
+
+def serve_paths(verified):
+    # Только проверенный манифест может передать проверку загрузчику.
+    # В прежних пакетах и для doctor вся проверка остаётся в клиенте.
+    if 'weight_verification' not in verified:
+        return paths_checked()
+    package_files(verified)
+    return registered_files()
 
 def main():
     os.umask(0o077)
@@ -606,7 +678,10 @@ def main():
         c.add_argument('source')
         c.add_argument('--key',type=Path)
         c.add_argument('--channel',choices=CHANNELS,default='beta')
-    for name in ('rollback','uninstall','doctor','models','serve'):sub.add_parser(name)
+    for name in ('rollback','uninstall','doctor','models'):sub.add_parser(name)
+    c=sub.add_parser('serve',help='Запустить локальный сервер')
+    c.add_argument('--slots',type=int,help='Обязательное число слотов в каждом слое Mid')
+    c.add_argument('--tune',type=Path,action='append',default=[],help='Дополнительный профиль Mid')
     c=sub.add_parser('plan',help='Рассчитать профиль памяти без загрузки модели')
     c.add_argument('--json',action='store_true')
     sub.add_parser('import').add_argument('folder',type=Path)
@@ -634,7 +709,7 @@ def main():
             if not (folder/'manifest.json').is_file():continue
             if sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',
                        folder/'manifest.sig',folder/'manifest.json'],capture_output=True).returncode:continue
-            for name in (FILES|NATIVE).intersection(read(folder/'manifest.json')['files'])|{'manifest.json','manifest.sig'}:
+            for name in (FILES|NATIVE|MODULAR).intersection(read(folder/'manifest.json')['files'])|{'manifest.json','manifest.sig'}:
                 (folder/name).unlink(missing_ok=True)
             if not any(folder.iterdir()):folder.rmdir()
     elif a.cmd=='plan':
@@ -661,17 +736,22 @@ def main():
     elif a.cmd=='setup':pull_weights(ask=input)
     elif a.cmd=='pull':pull_weights(a.from_url)
     elif a.cmd=='serve':
-        binary=runtime()
-        paths=paths_checked()
-        cmd=serve_command(binary,paths,read(HERE/'manifest.json'),machine())
+        binary,meta=verified_runtime()
+        paths=serve_paths(meta)
+        cmd=serve_command(binary,paths,meta,machine(),a.slots,a.tune)
         os.execvp(cmd[0],cmd)
     elif a.cmd=='run':
         print(chat(a.prompt or input('> ')))
 
 def install_rollback(prev):
-    a=read(prev/'manifest.json')
-    compatible(machine(),a)
+    require(prev.parent==ROOT/'versions' and prev.is_dir() and not prev.is_symlink() and
+            not (prev/'manifest.json').is_symlink() and not (prev/'manifest.sig').is_symlink(),
+            'Неизвестный каталог предыдущей версии')
     sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',prev/'manifest.sig',prev/'manifest.json'],check=True)
+    a=read(prev/'manifest.json')
+    require(a['schema']==1 and a['channel'] in CHANNELS and prev.name==a['channel']+'-'+a['version']
+            and set(a['files'])==package_files(a),'Неизвестный состав предыдущей версии')
+    install_profile(machine(),a)
     for name,meta in a['files'].items():
         require(not (prev/name).is_symlink() and sha(prev/name)==meta['sha256'],'Повреждена предыдущая версия')
     select(prev)

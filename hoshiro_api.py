@@ -69,6 +69,15 @@ def render(messages,default,review):
     return prefix+USER+(REVIEW+'\n\n' if review else '')+dialog[-1][1]+END
 
 
+def chat_limit(req, limit, count):
+    # Встроенный чат задаёт верхнюю границу ответа. В обычном API
+    # запрошенный резерв остаётся строгим и проверяется исполнителем.
+    if not req.get('fit_context', False):
+        return limit
+    require(0 < count < 4096, 'В контексте нет места для ответа. Сократите сообщение или начните новый чат.')
+    return min(limit, 4096 - count)
+
+
 def validate(req):
     require(req.get('model')==NAME,'Неизвестная модель')
     require(type(req.get('stream',False)) is bool and type(req.get('review',False)) is bool,
@@ -132,12 +141,19 @@ def pack(value):
 
 
 class LocalServer(ThreadingHTTPServer):
-    def __init__(self,port,engine,prefix,encode,close_id):
-        super().__init__(('127.0.0.1',port),Handler)
+    def __init__(self,port,engine,prefix,encode,close_id,*,defer_listen=False,device_label=None):
+        super().__init__(('127.0.0.1',port),Handler,bind_and_activate=not defer_listen)
+        if defer_listen:
+            # Резервируем порт до загрузки. Слушать разрешено после проверки весов.
+            try:self.server_bind()
+            except BaseException:
+                self.server_close()
+                raise
         self.engine=engine
         self.prefix=prefix
         self.encode=encode
         self.close_id=close_id
+        self.device_label=device_label
         self.busy=threading.Lock()
 
     def options(self,req):
@@ -202,8 +218,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path=='/v1/models/'+NAME:self.reply(MODEL)
         elif path=='/health':
             ready=self.server.engine.p.poll() is None
-            self.reply(dict(ready=ready,busy=self.server.busy.locked(),model=NAME,context=4096),
-                       200 if ready else 503)
+            status=dict(ready=ready,busy=self.server.busy.locked(),model=NAME,context=4096)
+            if self.server.device_label:
+                status['device']=self.server.device_label
+            self.reply(status,200 if ready else 503)
         else:self.error(404,'Путь не найден')
 
     def do_POST(self):
@@ -222,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
             require(len(data)==length and is_object(data),'Нужен корректный объект JSON')
             req=json.loads(data)
             limit,strict,stops,usage=validate(req)
+            require(type(req.get('fit_context',False)) is bool and not (raw and req.get('fit_context')),
+                    'fit_context доступен для чата и должен быть логическим')
             depth=req.get('draft_depth')
             if depth is not None:
                 require(type(depth) is int and depth in range(4),'draft_depth от 0 до 3')
@@ -241,7 +261,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.server.engine.p.poll() is not None:
                 return self.error(503,'Движок остановился')
-            try:ids=self.server.encode(text)
+            try:
+                if hasattr(self.server.engine,'admit_depth'):
+                    self.server.engine.admit_depth(depth)
+                ids=self.server.encode(text)
+                limit=chat_limit(req,limit,len(ids))
+                if hasattr(self.server.engine,'admit'):
+                    self.server.engine.admit(ids,limit)
             except ValueError as e:return self.error(400,str(e))
             self.complete(ids,limit,strict,stops,req.get('stream',False),usage,depth,compare,raw)
         finally:

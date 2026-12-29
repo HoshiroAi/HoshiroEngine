@@ -24,7 +24,7 @@ if [ -L "$launcher" ] || { [ -e "$launcher" ] && ! grep -Fxq '# HoshiroEngine SS
 fi
 if [ "$mode" = 1 ]; then
     # Скачивание и проверка идут на сервере. Ответы пользователя поступают через терминал SSH.
-    setup='set -eu; cd ~; d=$(mktemp -d .hoshiro.XXXXXXXX); cleanup() { rm -f $d/install.sh; rmdir $d; }; trap cleanup EXIT; curl -q -fsSL --proto =https --proto-redir =https https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.3.2-beta.2/install.sh -o $d/install.sh; test $(sha256sum $d/install.sh | cut -c1-64) = b5dae53696823375bf446e70c7fd86eaba031289c4cddc6f4edd599d1ea85bd5 || { echo SHA-256 >&2; exit 1; }; sh $d/install.sh'
+    setup='set -eu; cd ~; d=$(mktemp -d .hoshiro.XXXXXXXX); cleanup() { rm -f $d/install.sh; rmdir $d; }; trap cleanup EXIT; curl -q -fsSL --proto =https --proto-redir =https https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.4.12-beta.1/install.sh -o $d/install.sh; test $(sha256sum $d/install.sh | cut -c1-64) = 855a1a5a84a537793071de7fb8ed38a44ec14931d64a35f3ddc66645958a698a || { echo SHA-256 >&2; exit 1; }; sh $d/install.sh'
     ssh -t -o ForwardAgent=no "$target" "sh -c '$setup'"
 fi
 tmp=$(mktemp "$dir/.hoshiro.XXXXXXXX")

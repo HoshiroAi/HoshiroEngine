@@ -1,6 +1,8 @@
-18b2eb124a39f60bd47ad7c2c308e5cfb491dce4cfe48b0904377cda65ffbbec  HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar
-06e56d0ab79d7ccc11fcac8fef1ca8583234e2773855873617a38840872972cd  HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar.sig
-ce9f2d9b80914227f26b37d856289feef975c4935d248fc625755dc56f18050e  HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86.tar.sha256
-855a1a5a84a537793071de7fb8ed38a44ec14931d64a35f3ddc66645958a698a  install.sh
-138ac87d8f6f01eddcedf23a8529ecb19cf5fea88a6f0f798dc1007e1cc837c9  install-macos.command
-6a34ea7fe45914cb3062821581234f377c81fd51af5ad22d09a26e0627d536bb  HoshiroEngine-Windows.zip
+0a7d46598c14179cb7c6d2ec26f3692802c62cff376514df5891ebb0e5d7ef4c  HoshiroEngine-0.4.13-linux-x86_64-rtx.tar
+577dde083d6634064971cec6d59f467327daeed3e4e6fac1c583ce378014cfae  HoshiroEngine-0.4.13-linux-x86_64-rtx.tar.sha256
+4c9bbf27e6d3230fdb5b5cce1e6c8ee66dddffb962451d4b0657debd380e862f  HoshiroEngine-0.4.13-linux-x86_64-rtx.tar.sig
+0ede0b2d563687d2d161a448066e58c9e7bcf5a6f89dcab26bca481316a86056  HoshiroEngine-0.4.13-windows-x86_64-rtx.zip
+ab1b5b666ed4beff0039385714eccaacec9ead30c17aa20175ecb6608865fab4  HoshiroEngine-0.4.13-windows-x86_64-rtx.zip.sha256
+7b854df14ca3031ef12a51b611789e3368c102eb9ef333ee8ceb45c226d61043  HoshiroEngine-0.4.13-windows-x86_64-rtx.zip.sig
+0716e6e08e9ded14ed15764e527beda9a79c1ac3371b373863754be72df73c46  install.cmd
+2234b0a4d53a5ddc6cdeb1be844aa38053138f349fa80b79fe51e24b63dd44dc  install.sh

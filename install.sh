@@ -25,10 +25,10 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-TAG = 'v0.4.12-beta.1'
-NAME = 'HoshiroEngine-0.4.12-beta.1-linux-x86_64-sm86'
+TAG = 'v0.4.13'
+NAME = 'HoshiroEngine-0.4.13-linux-x86_64-rtx'
 BASE = 'https://github.com/HoshiroAi/HoshiroEngine/releases/download/' + TAG
-SHA256 = '18b2eb124a39f60bd47ad7c2c308e5cfb491dce4cfe48b0904377cda65ffbbec'
+SHA256 = '0a7d46598c14179cb7c6d2ec26f3692802c62cff376514df5891ebb0e5d7ef4c'
 KEY = b"""-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvWtXkUsiX/H8Y19yXY5h
 uXpJ8BEqwReYLMy5ASTJpADp5rDGUpWkOHO9hzeEbISkUFhMhdjCZnfDFDUhjADy
@@ -68,10 +68,10 @@ def check_wsl():
         query = getattr(nv, 'nvmlDeviceGetComputeRunningProcesses_v3', None)
         # NVML_ERROR_INSUFFICIENT_SIZE при пустом буфере означает, что есть процессы.
         require(query and query(gpu, c.byref(count), None) in (0, 7),
-                'Драйвер WSL2 не передаёт список процессов GPU. Выберите подключение по SSH.')
+                'Драйвер WSL2 не передаёт список процессов GPU. Используйте install.cmd в Windows.')
         require(nv.nvmlDeviceGetTemperature(gpu, 0, c.byref(c.c_uint())) == 0 and
                 nv.nvmlDeviceGetMemoryInfo(gpu, c.create_string_buffer(24)) == 0,
-                'Нет показаний температуры или памяти GPU в WSL2. Выберите подключение по SSH.')
+                'Нет показаний температуры или памяти GPU в WSL2. Используйте install.cmd в Windows.')
     finally:
         nv.nvmlShutdown()
 
@@ -91,7 +91,7 @@ def preflight(online, strict=False):
             sp.run(['systemctl', '--user', 'show', '-p', 'Version'],
                    stdout=sp.DEVNULL, timeout=10).returncode == 0,
             'Нужны cgroup v2 и активная пользовательская сессия systemd.')
-    info, meta = machine(), mid_metadata()
+    info, meta = machine(), rtx_metadata()
     report = plan_report(info, meta)
     describe(report)
     if not report['eligible']:
@@ -163,6 +163,9 @@ def version(v):
     return tuple(map(int,v.split('.')))
 
 def machine():
+    if sys.platform=='win32':
+        import hoshiro_windows
+        return hoshiro_windows.machine()
     require(sys.platform=='linux','Подготовлена только сборка Linux')
     mem={}
     for line in Path('/proc/meminfo').read_text().splitlines():
@@ -187,9 +190,10 @@ def machine():
                 installed=(ROOT/'current').resolve().name if (ROOT/'current').exists() else None)
 
 MID_POLICY='mid-sm86-v2'
+RTX_POLICY='mid-rtx-v1'
 # Возможности определяет подписанный комплект. Ранее выпущенное ядро
 # не умеет сохранять журнал DFlash2 при размере кеша больше 203.
-MID_MAX_SLOTS={'mid-sm86-v1':203,MID_POLICY:256}
+MID_MAX_SLOTS={'mid-sm86-v1':203,MID_POLICY:256,RTX_POLICY:256}
 MID_CARDS={
     'NVIDIA GeForce RTX '+model:sizes for model,sizes in {
         '3050':(6,8), '3060':(8,12), '3060 Ti':(8,), '3070':(8,), '3070 Ti':(8,),
@@ -201,6 +205,25 @@ def mid_metadata():
     # Предварительный расчёт до установки. Для запуска действует манифест пакета.
     return dict(os='linux',cpu='x86_64',glibc='2.38',backend='sm86',driver='620.85.02',
                 devices=list(MID_CARDS),memory_policy=MID_POLICY)
+
+# Семейство и доступный бюджет определяются независимо. Ни одна запись
+# в каталоге не считается измерением на реальной карте.
+RTX_CARDS={name:('8.6',sizes) for name,sizes in MID_CARDS.items()}
+for cc,models in [
+    ('8.9',{'4060':(8,), '4060 Ti':(8,16), '4070':(12,), '4070 SUPER':(12,),
+            '4070 Ti':(12,), '4070 Ti SUPER':(16,), '4080':(16,), '4080 SUPER':(16,),
+            '4090':(24,), '4090 D':(24,)}),
+    ('12.0',{'5050':(8,), '5060':(8,), '5060 Ti':(8,16),'5070':(12,),
+             '5070 Ti':(16,), '5080':(16,), '5090':(32,), '5090 D':(32,), '5090 D V2':(24,)})]:
+    RTX_CARDS.update({'NVIDIA GeForce RTX '+model:(cc,sizes) for model,sizes in models.items()})
+
+def rtx_metadata(system='linux'):
+    require(system in ('linux','win32'),'Неизвестная платформа выпуска')
+    fields=dict(os=system,cpu='x86_64',backend='rtx',devices=sorted(RTX_CARDS),
+                architectures=[86,89,120],memory_policy=RTX_POLICY)
+    if system=='linux':fields.update(glibc='2.38',driver='620.85.02')
+    else:fields.update(windows_build=19045,driver='620.00')
+    return fields
 
 def mid_limits(slots):
     """МиБ. Эталон 190 слотов, 7885 МиБ кодов на GPU и 2739 МиБ в RAM."""
@@ -221,8 +244,12 @@ def mid_plan(info,slots=None,policy=MID_POLICY):
     """Выбираем максимальный кеш при сохранении запаса на рабочий стол и RAM."""
     require(len(info['gpu'])==1,info.get('gpu_error') or 'Требуется одна совместимая NVIDIA')
     g=info['gpu'][0]
-    sizes=MID_CARDS.get(g['name'],())
-    require(sizes and g['cc']=='8.6','Нужна настольная RTX 30 с SM86')
+    if policy==RTX_POLICY:
+        cc,sizes=RTX_CARDS.get(g['name'],(None,()))
+        require(sizes and cc==g['cc'],'Нужна поддерживаемая настольная GeForce RTX 30, 40 или 50')
+    else:
+        sizes=MID_CARDS.get(g['name'],())
+        require(sizes and g['cc']=='8.6','Нужна настольная RTX 30 с SM86')
     total,free=g['total'],g['free']
     require(0<=free<=total,'Противоречивые показания VRAM')
     require(any(0<=size*1024-total<=256 for size in sizes),'Неизвестный объём VRAM для этой карты')
@@ -230,14 +257,20 @@ def mid_plan(info,slots=None,policy=MID_POLICY):
     require(all(0<=info[k]<=info['total_ram'] for k in ('ram','free_ram')),
             'Противоречивые показания RAM')
     # Две независимые границы. Не вычитаем занятый рабочим столом объём дважды.
-    budget=min(total-1280,free-592)
+    # В WDDM текущий бюджет CUDA зависит и от памяти диспетчера окон.
+    # Учитываем ещё 512 МиБ до создания контекста, затем ядро сверяет фактический остаток.
+    extra=512 if info.get('os')=='win32' else 0
+    budget=min(total-1280,free-592)-extra
     require(policy in MID_MAX_SLOTS,'Неизвестный профиль памяти')
     ceiling=min(MID_MAX_SLOTS[policy],(budget-3123)*2//83)
     require(ceiling>=32,'Недостаточно VRAM даже для минимального кеша из 32 слотов')
     plan=mid_limits(ceiling if slots is None else slots)
+    if extra:
+        plan['min_vram_free_mib']+=extra
+        plan['swap_max_mib']=None
     require(plan['slots']<=ceiling,'Свободная VRAM изменилась. Повторите запуск')
     # Меньший кеш увеличивает закреплённую RAM. При дефиците RAM это не выход.
-    plan.update(vram_budget_mib=budget,reference=(g['name']=='NVIDIA GeForce RTX 3060'
+    plan.update(vram_budget_mib=budget,reference=(not extra and g['name']=='NVIDIA GeForce RTX 3060'
                 and total==12288 and plan['slots']==190))
     return plan
 
@@ -248,12 +281,21 @@ def check_ram(info,plan):
 
 def compatible(info,a,slots=None):
     require((info['os'],info['cpu'])==(a['os'],a['cpu']),'Нет сборки для этой платформы')
-    require(info['libc'][0]=='glibc' and version(info['libc'][1])>=version(a['glibc']),'Требуется более новая glibc')
+    if info.get('os')=='win32':
+        require(a.get('backend')=='rtx' and info['windows_build']>=a['windows_build'],
+                'Нужна Windows 10 22H2 или Windows 11 x64')
+    else:
+        require(info['libc'][0]=='glibc' and version(info['libc'][1])>=version(a['glibc']),'Требуется более новая glibc')
     if a['backend']=='client':return
-    require(a['backend']=='sm86' and len(info['gpu'])==1,
+    require(a['backend'] in ('sm86','rtx') and len(info['gpu'])==1,
             info.get('gpu_error') or 'Требуется одна совместимая NVIDIA')
     g=info['gpu'][0]
-    require(g['cc']=='8.6' and g['name'] in a['devices'],'Непроверенный GPU')
+    if a['backend']=='rtx':
+        require(a.get('memory_policy')==RTX_POLICY and g['name'] in a['devices'] and
+                g['cc'] in ('8.6','8.9','12.0') and int(g['cc'].replace('.','')) in a['architectures'],
+                'Нет CUDA-ядер для этой видеокарты')
+    else:
+        require(g['cc']=='8.6' and g['name'] in a['devices'],'Непроверенный GPU')
     require(version(g['driver'])>=version(a['driver']),'Проверьте версию NVIDIA Driver')
     if 'memory_policy' in a:
         plan=mid_plan(info,slots,a['memory_policy'])
@@ -266,7 +308,7 @@ def compatible(info,a,slots=None):
 def install_profile(info,meta):
     # Установка не загружает модель. Проверяем, что на этой машине вообще
     # возможен запуск. Живые лимиты остаются обязательными для plan и serve.
-    if meta.get('memory_policy')!=MID_POLICY:
+    if meta.get('memory_policy') not in (MID_POLICY,RTX_POLICY):
         return compatible(info,meta)
     capacity=dict(info,ram=info['total_ram'],free_ram=info['total_ram'],
                   gpu=[dict(g,free=g['total']) for g in info['gpu']])
@@ -289,14 +331,20 @@ def describe(report):
     for g in info['gpu']:
         print(f"{g['name']}, SM {g['cc']}, драйвер {g['driver']}, VRAM свободно {g['free']} из {g['total']} МиБ")
     print(f"RAM {info['total_ram']} МиБ, доступно {info['ram']}, свободно {info['free_ram']} МиБ")
-    print(f"Swap занят {info['swap_total']-info['swap_free']} из {info['swap_total']} МиБ")
+    if info['os']=='win32':
+        print(f"Резерв выделения памяти Windows {info['commit_free']} МиБ")
+    else:
+        print(f"Swap занят {info['swap_total']-info['swap_free']} из {info['swap_total']} МиБ")
     p=report['profile']
     if p:
         print(f"Qwen4 Mid + DFlash2, контекст {p['context']}, слотов на слой {p['slots']}")
         print(f"Коды экспертов на GPU {p['expert_gpu_mib']:g} МиБ, в RAM {p['pinned_mib']:g} МиБ")
         if p['slots']==256:
             print('Все 256 экспертов каждого слоя помещаются на GPU. Обмен кодами с RAM отключён.')
-        print(f"Лимиты процесса: VRAM {p['vram_limit_mib']} МиБ, RAM {p['max_mib']} МиБ, swap 0")
+        if info.get('os')=='win32':
+            print(f"Расчётное размещение до {p['vram_limit_mib']} МиБ VRAM и {p['max_mib']} МиБ RAM. Подкачкой управляет Windows.")
+        else:
+            print(f"Лимиты процесса: VRAM {p['vram_limit_mib']} МиБ, RAM {p['max_mib']} МиБ, swap 0")
         if not p.get('reference',True):
             print('Расчётный профиль. На этой конфигурации требуется аппаратная проверка.')
         print(f"Для старта свободно VRAM от {p['min_vram_free_mib']} МиБ, RAM доступно от "
@@ -516,10 +564,13 @@ def weight_step(ask,step,total,title,rows):
 
 def pull_weights(base=None,ask=None,first_step=1):
     STORE.mkdir(parents=True,exist_ok=True)
-    fd=os.open(STORE,os.O_RDONLY|os.O_DIRECTORY)
+    fd=(os.open(STORE/'.download.lock',os.O_RDWR|os.O_CREAT,0o600) if os.name=='nt'
+        else os.open(STORE,os.O_RDONLY|os.O_DIRECTORY))
     try:
-        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise ValueError('Уже выполняется загрузка модели')
+        try:
+            if os.name=='nt':msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+            else:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc:raise ValueError('Уже выполняется загрузка модели') from exc
         if ask is None:
             paths=acquire_weights(WEIGHTS,base)
         else:
@@ -545,10 +596,10 @@ def install(tmp, archive):
     key = tmp / 'hoshiro.pub'
     key.write_bytes(KEY)
     if archive is None:
-        print('Загружаю HoshiroEngine 0.4.12-beta.1 с GitHub (437 МиБ)…', flush=True)
+        print('Загружаю HoshiroEngine 0.4.13 с GitHub (439 МиБ)…', flush=True)
         archive = tmp / (NAME + '.tar')
         download(NAME + '.tar.sig', str(archive) + '.sig', 4096)
-        download(NAME + '.tar', archive, 458065920)
+        download(NAME + '.tar', archive, 459960320)
     signature = Path(str(archive) + '.sig')
     require(archive.is_file() and signature.is_file(), 'Нужны файлы .tar и .tar.sig в одном каталоге.')
     print('Проверяю SHA-256 и подпись пакета…', flush=True)
@@ -574,11 +625,11 @@ def install(tmp, archive):
         release_pages(f)
     # Штатный клиент повторно проверяет совместимость, манифест и каждый файл.
     sp.run([sys.executable, '-I', tmp/'hoshiro.py', 'install', tmp,
-            '--key', key, '--channel', 'beta'], check=True)
+            '--key', key, '--channel', 'stable'], check=True)
 
 
 def main():
-    parser = argparse.ArgumentParser(prog='sh install.sh', description='Установка HoshiroEngine для настольных GeForce RTX 30')
+    parser = argparse.ArgumentParser(prog='sh install.sh', description='Установка HoshiroEngine для настольных GeForce RTX 30, 40 и 50')
     parser.add_argument('--archive', type=Path, help='Локальный .tar с подписью .tar.sig рядом')
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--models', type=Path, help='Сразу подключить каталог Qwen4 Mid и DFlash2')

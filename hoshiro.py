@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Локальный клиент и установщик HoshiroEngine."""
 import argparse
-import fcntl
 import hashlib
 import http.client
 import json
@@ -17,8 +16,12 @@ import tarfile
 import tempfile
 import urllib.parse
 import urllib.request
-
-ROOT=Path.home().resolve()/'.local/share/hoshiro'
+if os.name=='nt':
+    import msvcrt
+    ROOT=Path(os.environ['LOCALAPPDATA']).resolve()/'HoshiroEngine'
+else:
+    import fcntl
+    ROOT=Path.home().resolve()/'.local/share/hoshiro'
 BIN=Path.home().resolve()/'.local/bin/hoshiro'
 STORE=Path(os.environ.get('HOSHIRO_MODELS',ROOT/'models')).expanduser().absolute()
 HERE=Path(__file__).resolve().parent
@@ -56,6 +59,15 @@ def package_files(meta):
     """Манифест выбирает один полный набор. Имена из архива не расширяют список."""
     layout=meta.get('runtime_layout')
     beta=meta.get('channel')=='beta'
+    stable=meta.get('channel')=='stable'
+    if stable:
+        v=meta.get('version')
+        require(meta.get('schema')==1 and isinstance(v,str) and
+                re.fullmatch(r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)',v) and
+                meta.get('release_tag')=='v'+v and layout=='mid-modular-v1',
+                'Не совпадает версия выпуска и подписанная метка')
+    else:
+        require('release_tag' not in meta,'Метка выпуска допустима только для stable')
     if 'weight_verification' in meta:
         require(layout=='mid-modular-v1' and meta['weight_verification']==mid_weight_verification(),
                 'Неизвестный протокол проверки весов')
@@ -63,13 +75,18 @@ def package_files(meta):
         if meta['backend']=='client':return FILES
         require(meta['backend']=='sm86','Неизвестный backend')
         return FILES|(NATIVE-BETA_EXTRA if beta else NATIVE)
-    require(layout=='mid-modular-v1' and meta['backend']=='sm86' and
-            meta.get('memory_policy')==MID_POLICY and meta.get('channel') in ('nightly','beta'),
+    require(layout=='mid-modular-v1' and meta['backend']==('rtx' if stable else 'sm86') and
+            meta.get('memory_policy')==(RTX_POLICY if stable else MID_POLICY) and meta.get('channel') in CHANNELS,
             'Неизвестная компоновка пакета')
     external={'liburing.so.2','libggml-base.so.1','libggml-cuda.so.1','libgomp.so.1','dflash'}
-    if beta:
-        require('weight_verification' in meta and all(meta.get(k)==v for k,v in mid_metadata().items()),
-                'Требуется проверенный профиль beta с контролем весов до запуска')
+    if beta or stable:
+        expected=rtx_metadata(meta.get('os')) if stable else mid_metadata()
+        require('weight_verification' in meta and all(meta.get(k)==v for k,v in expected.items()),
+                'Требуется подписанный профиль с контролем весов до запуска')
+        if stable and meta['os']=='win32':
+            return FILES|{'hoshiro-mid-cli.exe','hoshiro-tokenizer.exe','hoshiro_windows.py',
+                          'mid_transport.py','chat_timings.py','NOTICE-runtime','LICENSE-BINARY.txt',
+                          'index.html','app.js','style.css','cudart64_13.dll','cublas64_13.dll','cublasLt64_13.dll'}
         external.update(BETA_EXTRA)
     return FILES|(NATIVE-external)|MODULAR
 
@@ -126,6 +143,9 @@ def version(v):
     return tuple(map(int,v.split('.')))
 
 def machine():
+    if sys.platform=='win32':
+        import hoshiro_windows
+        return hoshiro_windows.machine()
     require(sys.platform=='linux','Подготовлена только сборка Linux')
     mem={}
     for line in Path('/proc/meminfo').read_text().splitlines():
@@ -150,9 +170,10 @@ def machine():
                 installed=(ROOT/'current').resolve().name if (ROOT/'current').exists() else None)
 
 MID_POLICY='mid-sm86-v2'
+RTX_POLICY='mid-rtx-v1'
 # Возможности определяет подписанный комплект. Ранее выпущенное ядро
 # не умеет сохранять журнал DFlash2 при размере кеша больше 203.
-MID_MAX_SLOTS={'mid-sm86-v1':203,MID_POLICY:256}
+MID_MAX_SLOTS={'mid-sm86-v1':203,MID_POLICY:256,RTX_POLICY:256}
 MID_CARDS={
     'NVIDIA GeForce RTX '+model:sizes for model,sizes in {
         '3050':(6,8), '3060':(8,12), '3060 Ti':(8,), '3070':(8,), '3070 Ti':(8,),
@@ -164,6 +185,25 @@ def mid_metadata():
     # Предварительный расчёт до установки. Для запуска действует манифест пакета.
     return dict(os='linux',cpu='x86_64',glibc='2.38',backend='sm86',driver='620.85.02',
                 devices=list(MID_CARDS),memory_policy=MID_POLICY)
+
+# Семейство и доступный бюджет определяются независимо. Ни одна запись
+# в каталоге не считается измерением на реальной карте.
+RTX_CARDS={name:('8.6',sizes) for name,sizes in MID_CARDS.items()}
+for cc,models in [
+    ('8.9',{'4060':(8,), '4060 Ti':(8,16), '4070':(12,), '4070 SUPER':(12,),
+            '4070 Ti':(12,), '4070 Ti SUPER':(16,), '4080':(16,), '4080 SUPER':(16,),
+            '4090':(24,), '4090 D':(24,)}),
+    ('12.0',{'5050':(8,), '5060':(8,), '5060 Ti':(8,16),'5070':(12,),
+             '5070 Ti':(16,), '5080':(16,), '5090':(32,), '5090 D':(32,), '5090 D V2':(24,)})]:
+    RTX_CARDS.update({'NVIDIA GeForce RTX '+model:(cc,sizes) for model,sizes in models.items()})
+
+def rtx_metadata(system='linux'):
+    require(system in ('linux','win32'),'Неизвестная платформа выпуска')
+    fields=dict(os=system,cpu='x86_64',backend='rtx',devices=sorted(RTX_CARDS),
+                architectures=[86,89,120],memory_policy=RTX_POLICY)
+    if system=='linux':fields.update(glibc='2.38',driver='620.85.02')
+    else:fields.update(windows_build=19045,driver='620.00')
+    return fields
 
 def mid_limits(slots):
     """МиБ. Эталон 190 слотов, 7885 МиБ кодов на GPU и 2739 МиБ в RAM."""
@@ -184,8 +224,12 @@ def mid_plan(info,slots=None,policy=MID_POLICY):
     """Выбираем максимальный кеш при сохранении запаса на рабочий стол и RAM."""
     require(len(info['gpu'])==1,info.get('gpu_error') or 'Требуется одна совместимая NVIDIA')
     g=info['gpu'][0]
-    sizes=MID_CARDS.get(g['name'],())
-    require(sizes and g['cc']=='8.6','Нужна настольная RTX 30 с SM86')
+    if policy==RTX_POLICY:
+        cc,sizes=RTX_CARDS.get(g['name'],(None,()))
+        require(sizes and cc==g['cc'],'Нужна поддерживаемая настольная GeForce RTX 30, 40 или 50')
+    else:
+        sizes=MID_CARDS.get(g['name'],())
+        require(sizes and g['cc']=='8.6','Нужна настольная RTX 30 с SM86')
     total,free=g['total'],g['free']
     require(0<=free<=total,'Противоречивые показания VRAM')
     require(any(0<=size*1024-total<=256 for size in sizes),'Неизвестный объём VRAM для этой карты')
@@ -193,14 +237,20 @@ def mid_plan(info,slots=None,policy=MID_POLICY):
     require(all(0<=info[k]<=info['total_ram'] for k in ('ram','free_ram')),
             'Противоречивые показания RAM')
     # Две независимые границы. Не вычитаем занятый рабочим столом объём дважды.
-    budget=min(total-1280,free-592)
+    # В WDDM текущий бюджет CUDA зависит и от памяти диспетчера окон.
+    # Учитываем ещё 512 МиБ до создания контекста, затем ядро сверяет фактический остаток.
+    extra=512 if info.get('os')=='win32' else 0
+    budget=min(total-1280,free-592)-extra
     require(policy in MID_MAX_SLOTS,'Неизвестный профиль памяти')
     ceiling=min(MID_MAX_SLOTS[policy],(budget-3123)*2//83)
     require(ceiling>=32,'Недостаточно VRAM даже для минимального кеша из 32 слотов')
     plan=mid_limits(ceiling if slots is None else slots)
+    if extra:
+        plan['min_vram_free_mib']+=extra
+        plan['swap_max_mib']=None
     require(plan['slots']<=ceiling,'Свободная VRAM изменилась. Повторите запуск')
     # Меньший кеш увеличивает закреплённую RAM. При дефиците RAM это не выход.
-    plan.update(vram_budget_mib=budget,reference=(g['name']=='NVIDIA GeForce RTX 3060'
+    plan.update(vram_budget_mib=budget,reference=(not extra and g['name']=='NVIDIA GeForce RTX 3060'
                 and total==12288 and plan['slots']==190))
     return plan
 
@@ -211,12 +261,21 @@ def check_ram(info,plan):
 
 def compatible(info,a,slots=None):
     require((info['os'],info['cpu'])==(a['os'],a['cpu']),'Нет сборки для этой платформы')
-    require(info['libc'][0]=='glibc' and version(info['libc'][1])>=version(a['glibc']),'Требуется более новая glibc')
+    if info.get('os')=='win32':
+        require(a.get('backend')=='rtx' and info['windows_build']>=a['windows_build'],
+                'Нужна Windows 10 22H2 или Windows 11 x64')
+    else:
+        require(info['libc'][0]=='glibc' and version(info['libc'][1])>=version(a['glibc']),'Требуется более новая glibc')
     if a['backend']=='client':return
-    require(a['backend']=='sm86' and len(info['gpu'])==1,
+    require(a['backend'] in ('sm86','rtx') and len(info['gpu'])==1,
             info.get('gpu_error') or 'Требуется одна совместимая NVIDIA')
     g=info['gpu'][0]
-    require(g['cc']=='8.6' and g['name'] in a['devices'],'Непроверенный GPU')
+    if a['backend']=='rtx':
+        require(a.get('memory_policy')==RTX_POLICY and g['name'] in a['devices'] and
+                g['cc'] in ('8.6','8.9','12.0') and int(g['cc'].replace('.','')) in a['architectures'],
+                'Нет CUDA-ядер для этой видеокарты')
+    else:
+        require(g['cc']=='8.6' and g['name'] in a['devices'],'Непроверенный GPU')
     require(version(g['driver'])>=version(a['driver']),'Проверьте версию NVIDIA Driver')
     if 'memory_policy' in a:
         plan=mid_plan(info,slots,a['memory_policy'])
@@ -229,7 +288,7 @@ def compatible(info,a,slots=None):
 def install_profile(info,meta):
     # Установка не загружает модель. Проверяем, что на этой машине вообще
     # возможен запуск. Живые лимиты остаются обязательными для plan и serve.
-    if meta.get('memory_policy')!=MID_POLICY:
+    if meta.get('memory_policy') not in (MID_POLICY,RTX_POLICY):
         return compatible(info,meta)
     capacity=dict(info,ram=info['total_ram'],free_ram=info['total_ram'],
                   gpu=[dict(g,free=g['total']) for g in info['gpu']])
@@ -252,14 +311,20 @@ def describe(report):
     for g in info['gpu']:
         print(f"{g['name']}, SM {g['cc']}, драйвер {g['driver']}, VRAM свободно {g['free']} из {g['total']} МиБ")
     print(f"RAM {info['total_ram']} МиБ, доступно {info['ram']}, свободно {info['free_ram']} МиБ")
-    print(f"Swap занят {info['swap_total']-info['swap_free']} из {info['swap_total']} МиБ")
+    if info['os']=='win32':
+        print(f"Резерв выделения памяти Windows {info['commit_free']} МиБ")
+    else:
+        print(f"Swap занят {info['swap_total']-info['swap_free']} из {info['swap_total']} МиБ")
     p=report['profile']
     if p:
         print(f"Qwen4 Mid + DFlash2, контекст {p['context']}, слотов на слой {p['slots']}")
         print(f"Коды экспертов на GPU {p['expert_gpu_mib']:g} МиБ, в RAM {p['pinned_mib']:g} МиБ")
         if p['slots']==256:
             print('Все 256 экспертов каждого слоя помещаются на GPU. Обмен кодами с RAM отключён.')
-        print(f"Лимиты процесса: VRAM {p['vram_limit_mib']} МиБ, RAM {p['max_mib']} МиБ, swap 0")
+        if info.get('os')=='win32':
+            print(f"Расчётное размещение до {p['vram_limit_mib']} МиБ VRAM и {p['max_mib']} МиБ RAM. Подкачкой управляет Windows.")
+        else:
+            print(f"Лимиты процесса: VRAM {p['vram_limit_mib']} МиБ, RAM {p['max_mib']} МиБ, swap 0")
         if not p.get('reference',True):
             print('Расчётный профиль. На этой конфигурации требуется аппаратная проверка.')
         print(f"Для старта свободно VRAM от {p['min_vram_free_mib']} МиБ, RAM доступно от "
@@ -289,7 +354,7 @@ def verified_runtime():
     sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',
             HERE/'manifest.sig'],input=data,check=True,stdout=sp.DEVNULL)
     a=json.loads(data)
-    require(a['backend']=='sm86','Неизвестный backend')
+    require(a['backend'] in ('sm86','rtx'),'Неизвестный backend')
     compatible(machine(),a)
     require(set(a['files'])==package_files(a),'Неполная сборка')
     for name,meta in a['files'].items():
@@ -520,10 +585,13 @@ def weight_step(ask,step,total,title,rows):
 
 def pull_weights(base=None,ask=None,first_step=1):
     STORE.mkdir(parents=True,exist_ok=True)
-    fd=os.open(STORE,os.O_RDONLY|os.O_DIRECTORY)
+    fd=(os.open(STORE/'.download.lock',os.O_RDWR|os.O_CREAT,0o600) if os.name=='nt'
+        else os.open(STORE,os.O_RDONLY|os.O_DIRECTORY))
     try:
-        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        except BlockingIOError:raise ValueError('Уже выполняется загрузка модели')
+        try:
+            if os.name=='nt':msvcrt.locking(fd,msvcrt.LK_NBLCK,1)
+            else:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc:raise ValueError('Уже выполняется загрузка модели') from exc
         if ask is None:
             paths=acquire_weights(WEIGHTS,base)
         else:
@@ -677,7 +745,7 @@ def main():
         c=sub.add_parser(name)
         c.add_argument('source')
         c.add_argument('--key',type=Path)
-        c.add_argument('--channel',choices=CHANNELS,default='beta')
+        c.add_argument('--channel',choices=CHANNELS,default='stable')
     for name in ('rollback','uninstall','doctor','models'):sub.add_parser(name)
     c=sub.add_parser('serve',help='Запустить локальный сервер')
     c.add_argument('--slots',type=int,help='Обязательное число слотов в каждом слое Mid')
@@ -713,7 +781,7 @@ def main():
                 (folder/name).unlink(missing_ok=True)
             if not any(folder.iterdir()):folder.rmdir()
     elif a.cmd=='plan':
-        meta=read(HERE/'manifest.json') if (HERE/'manifest.json').is_file() else mid_metadata()
+        meta=read(HERE/'manifest.json') if (HERE/'manifest.json').is_file() else rtx_metadata(sys.platform)
         report=plan_report(machine(),meta)
         report['source']=meta.get('version','preview')
         if a.json:print(json.dumps(report,ensure_ascii=False,indent=2))

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import select
 import signal
+import socket
 import threading
 import time
 import uuid
@@ -282,8 +283,20 @@ class Handler(BaseHTTPRequestHandler):
         pieces=[]
         disconnected=False
         cancelled=False
-        poll=select.poll()
-        poll.register(self.connection,select.POLLRDHUP|select.POLLHUP|select.POLLERR)
+        if hasattr(select,'poll'):
+            poll=select.poll()
+            poll.register(self.connection,select.POLLRDHUP|select.POLLHUP|select.POLLERR)
+            def peer_closed():
+                return bool(poll.poll(0))
+        else:
+            # В WinSock нет poll/POLLRDHUP. Не забираем следующий запрос
+            # с живого соединения, проверяем только EOF или сброс сокета.
+            def peer_closed():
+                try:
+                    ready,_,broken=select.select([self.connection],[],[self.connection],0)
+                    return bool(broken or (ready and not self.connection.recv(1,socket.MSG_PEEK)))
+                except OSError:
+                    return True
 
         def event(obj):
             nonlocal disconnected
@@ -302,10 +315,13 @@ class Handler(BaseHTTPRequestHandler):
 
         def progress(_):
             nonlocal disconnected,cancelled
-            if poll.poll(0):disconnected=True
+            if peer_closed():disconnected=True
             if (disconnected or cut.stopped) and not cancelled:
                 cancelled=True
-                engine.p.send_signal(signal.SIGUSR1)
+                if hasattr(signal,'SIGUSR1'):
+                    engine.p.send_signal(signal.SIGUSR1)
+                else:
+                    engine.guard.cancel()
 
         def emit(s):
             part=cut.add(s)

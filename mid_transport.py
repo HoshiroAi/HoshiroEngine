@@ -14,9 +14,16 @@ CLOSE = 248069
 VOCAB = 248320
 
 
-def process(argv):
+def process(argv, cancel_event=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('LD_', 'CUDA_', 'HOSHIRO_'))}
-    env.update(LD_LIBRARY_PATH=str(ROOT), HOSHIRO_STREAM_WEIGHTS='1')
+    env['HOSHIRO_STREAM_WEIGHTS'] = '1'
+    if os.name == 'nt':
+        argv = [Path(argv[0]).with_suffix('.exe'), *argv[1:]]
+        if cancel_event:
+            env['HOSHIRO_CANCEL_EVENT'] = cancel_event
+        env['PATH'] = os.pathsep.join((str(ROOT), str(Path(os.environ['SystemRoot'])/'System32')))
+        return sp.Popen(argv, stdin=sp.PIPE, stdout=sp.PIPE, env=env, cwd=ROOT, creationflags=sp.CREATE_NO_WINDOW)
+    env['LD_LIBRARY_PATH'] = str(ROOT)
     return sp.Popen(argv, stdin=sp.PIPE, stdout=sp.PIPE, env=env)
 
 
@@ -101,12 +108,12 @@ class Engine:
 
     def start(self):
         first, second, draft = self.paths
-        self.guard.deadline = time.monotonic() + 195
+        self.guard.deadline = time.monotonic() + (600 if os.name == 'nt' else 195)
         args = [ROOT / 'hoshiro-mid-cli', '--model', first, '--second', second, '--dflash', draft,
                 '--prefix', '--slots', str(self.guard.plan['slots']), '--capabilities', '--encode-input']
         for profile in self.profiles:
             args.extend(['--tune', profile])
-        self.p = process(args)
+        self.p = process(args, self.guard.event_name) if os.name == 'nt' else process(args)
         self.guard.watch(self.p)
         line = self.p.stdout.readline()
         if line not in {f'DEPTH_MASK {mask}\n'.encode() for mask in (1, 2, 4, 8, 15)}:
@@ -176,6 +183,10 @@ class Engine:
         result, parts = [], []
         visible = raw
         try:
+            if os.name == 'nt':
+                # Отмена могла прийти после последней проверки в ядре. Пока
+                # сервер держит busy, сбрасываем её до отправки новой команды.
+                self.guard.reset_cancel()
             self.p.stdin.write((' '.join(map(str, payload)) + '\n').encode())
             self.p.stdin.flush()
             for line in self.p.stdout:

@@ -39,7 +39,9 @@ libz.so.1 libbrotlienc.so.1 libbrotlidec.so.1 libbrotlicommon.so.1 libzstd.so.1 
 libggml-base.so.1 libggml-cuda.so.1 libcudart.so.13 libcublas.so.13 libcublasLt.so.13'''.split()
 NATIVE=set(LIBS)|{'runtime','dflash','hoshiro-tokenizer','chat_timings.py','NOTICE-runtime',
                   'index.html','app.js','style.css'}
-EXECUTABLES={'hoshiro.py','runtime','dflash','hoshiro-tokenizer','hoshiro-mid-cli'}
+EXECUTABLES={'hoshiro.py','runtime','dflash','hoshiro-tokenizer','hoshiro-mid-cli','hoshiro-family-cli'}
+V4_CLIENT='catalog-v4-1'
+V4_EXTRA={'hoshiro-client.zip','v4.js'}
 
 
 def mid_weight_verification():
@@ -68,6 +70,11 @@ def package_files(meta):
                 'Не совпадает версия выпуска и подписанная метка')
     else:
         require('release_tag' not in meta,'Метка выпуска допустима только для stable')
+    extra=set()
+    if 'model_catalog' in meta:
+        require(stable and version(meta['version'])>=(0,5,0) and meta['model_catalog']==V4_CLIENT,
+                'Неизвестный каталог выпуска')
+        extra=V4_EXTRA|{'hoshiro-family-cli.exe' if meta['os']=='win32' else 'hoshiro-family-cli'}
     if 'weight_verification' in meta:
         require(layout=='mid-modular-v1' and meta['weight_verification']==mid_weight_verification(),
                 'Неизвестный протокол проверки весов')
@@ -84,11 +91,11 @@ def package_files(meta):
         require('weight_verification' in meta and all(meta.get(k)==v for k,v in expected.items()),
                 'Требуется подписанный профиль с контролем весов до запуска')
         if stable and meta['os']=='win32':
-            return FILES|{'hoshiro-mid-cli.exe','hoshiro-tokenizer.exe','hoshiro_windows.py',
+            return FILES|extra|{'hoshiro-mid-cli.exe','hoshiro-tokenizer.exe','hoshiro_windows.py',
                           'mid_transport.py','chat_timings.py','NOTICE-runtime','LICENSE-BINARY.txt',
                           'index.html','app.js','style.css','cudart64_13.dll','cublas64_13.dll','cublasLt64_13.dll'}
         external.update(BETA_EXTRA)
-    return FILES|(NATIVE-external)|MODULAR
+    return FILES|(NATIVE-external)|MODULAR|extra
 
 class LocalOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):
@@ -346,7 +353,7 @@ def serve_command(binary,paths,meta,info,slots=None,profiles=()):
         argv.extend(['--tune',str(path)])
     return argv
 
-def verified_runtime():
+def verified_runtime(check_machine=True):
     require((HERE/'runtime').is_file(),'В пакете только клиент. Для генерации нужен проверенный runtime.')
     with (HERE/'manifest.json').open('rb') as f:
         data=f.read(65537)
@@ -355,7 +362,7 @@ def verified_runtime():
             HERE/'manifest.sig'],input=data,check=True,stdout=sp.DEVNULL)
     a=json.loads(data)
     require(a['backend'] in ('sm86','rtx'),'Неизвестный backend')
-    compatible(machine(),a)
+    if check_machine:compatible(machine(),a)
     require(set(a['files'])==package_files(a),'Неполная сборка')
     for name,meta in a['files'].items():
         f=HERE/name
@@ -736,8 +743,24 @@ def serve_paths(verified):
     package_files(verified)
     return registered_files()
 
+def catalog_client(meta,argv):
+    # Добавляем в импорт только проверенные файлы текущего выпуска.
+    require(meta.get('model_catalog')==V4_CLIENT,'В выпуске нет каталога V4')
+    sys.dont_write_bytecode=True
+    sys.path[:0]=[str(HERE/'hoshiro-client.zip'),str(HERE)]
+    from client.launcher import main as launch
+    return launch(sys.modules[__name__],meta,argv)
+
+
 def main():
     os.umask(0o077)
+    management={'install','update','rollback','uninstall','run','--version'}
+    if HERE.parent==ROOT/'versions' and sys.argv[1:2] and sys.argv[1]=='legacy':
+        del sys.argv[1]
+    elif HERE.parent==ROOT/'versions' and (not sys.argv[1:] or sys.argv[1] not in management):
+        _,verified=verified_runtime(check_machine=False)
+        if verified.get('model_catalog')==V4_CLIENT:
+            return catalog_client(verified,sys.argv[1:])
     p=argparse.ArgumentParser()
     p.add_argument('--version',action='version',version=read(HERE/'manifest.json')['version'] if HERE.parent==ROOT/'versions' else 'dev')
     sub=p.add_subparsers(dest='cmd',required=True)
@@ -777,7 +800,7 @@ def main():
             if not (folder/'manifest.json').is_file():continue
             if sp.run(['openssl','dgst','-sha256','-verify',ROOT/'trusted.pub','-signature',
                        folder/'manifest.sig',folder/'manifest.json'],capture_output=True).returncode:continue
-            for name in (FILES|NATIVE|MODULAR).intersection(read(folder/'manifest.json')['files'])|{'manifest.json','manifest.sig'}:
+            for name in (FILES|NATIVE|MODULAR|V4_EXTRA|{'hoshiro-family-cli'}).intersection(read(folder/'manifest.json')['files'])|{'manifest.json','manifest.sig'}:
                 (folder/name).unlink(missing_ok=True)
             if not any(folder.iterdir()):folder.rmdir()
     elif a.cmd=='plan':
@@ -828,5 +851,5 @@ def install_rollback(prev):
 if __name__=='__main__':
     try:main()
     except (EOFError,KeyboardInterrupt):sys.exit('Подключение прервано. Для продолжения повторите команду.')
-    except (OSError,ValueError,KeyError,TypeError,tarfile.TarError,sp.SubprocessError) as e:
+    except (OSError,ValueError,KeyError,TypeError,RuntimeError,tarfile.TarError,sp.SubprocessError) as e:
         sys.exit('Hoshiro: '+str(e))

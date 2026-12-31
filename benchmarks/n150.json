@@ -1,0 +1,63 @@
+{
+  "runner": "0.11.0",
+  "model": "hoshiro-qwen4-v4-mid",
+  "effort": "high",
+  "matched_4090_protocol": false,
+  "complete": true,
+  "attempts": 194,
+  "local_pass1": 125,
+  "local_pass_any": 135,
+  "total": 150,
+  "breakdown": {
+    "toolcall-15": {
+      "passed": 13,
+      "any_attempt": 14,
+      "total": 15
+    },
+    "instructfollow-15": {
+      "passed": 14,
+      "any_attempt": 15,
+      "total": 15
+    },
+    "structoutput-15": {
+      "passed": 14,
+      "any_attempt": 14,
+      "total": 15
+    },
+    "dataextract-15": {
+      "passed": 12,
+      "any_attempt": 13,
+      "total": 15
+    },
+    "reasonmath-15": {
+      "passed": 14,
+      "any_attempt": 15,
+      "total": 15
+    },
+    "bugfind-15": {
+      "passed": 15,
+      "any_attempt": 15,
+      "total": 15
+    },
+    "hermesagent-20": {
+      "passed": 11,
+      "any_attempt": 15,
+      "total": 20
+    },
+    "cli-40": {
+      "passed": 32,
+      "any_attempt": 34,
+      "total": 40
+    }
+  },
+  "date": "2026-12-30",
+  "build": "development",
+  "gpu": "RTX 3060 12 GiB",
+  "context": 131072,
+  "kv": "Q8",
+  "depth": 3,
+  "temperature": 1,
+  "tries": 3,
+  "cli_sha256": "e6b8dec9ef4763c51afd6d05df3eefaad0093c7300a91e8dd68880f10cf219c1",
+  "result_sha256": "20c37becb6f826fcf0cade928a55dd26ebe8176dc9c3383e8beb36edb1604a1c"
+}

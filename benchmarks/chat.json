@@ -1,0 +1,555 @@
+{
+  "transport": "chat-sse",
+  "message_sha256": "8984a4342c0650dd5bf001d441c3394c2521d03c919f541ffa51f6fc28643286",
+  "rows": [
+    {
+      "engine": "HoshiroEngine",
+      "version": "0.5.0",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "phase": "first",
+      "load_s": 9.458800763,
+      "requested_draft": "DFlash2 3",
+      "draft_n": 117,
+      "draft_accepted": 55,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 245.77829800000472,
+      "total_ms": 1090.3511940005046,
+      "decode_tps": 112.48288981315329,
+      "output_equal_in_pair": true,
+      "samples": 12,
+      "vram_mib": 11409,
+      "rss_mib": 6806.66015625,
+      "swap_mib": 0.0,
+      "max_temp_c": 61,
+      "rx": {
+        "n": 12,
+        "mean_kbs": 6081713.333333333,
+        "max_kbs": 19996093
+      },
+      "tx": {
+        "n": 12,
+        "mean_kbs": 588777.0833333334,
+        "max_kbs": 2172509
+      },
+      "series": 1,
+      "binary_sha256": "ee187b3e95cd6ca3cfb4fb0f4424481d599fa8507ff188dbc7e40fab513d396e"
+    },
+    {
+      "engine": "HoshiroEngine",
+      "version": "0.5.0",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "phase": "repeat",
+      "load_s": 9.458800763,
+      "requested_draft": "DFlash2 3",
+      "draft_n": 117,
+      "draft_accepted": 55,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 145.67529000032664,
+      "total_ms": 893.6066920005032,
+      "decode_tps": 127.01699613887527,
+      "output_equal_in_pair": true,
+      "samples": 9,
+      "vram_mib": 11409,
+      "rss_mib": 6806.7734375,
+      "swap_mib": 0.0,
+      "max_temp_c": 64,
+      "rx": {
+        "n": 9,
+        "mean_kbs": 2755658.111111111,
+        "max_kbs": 12208886
+      },
+      "tx": {
+        "n": 9,
+        "mean_kbs": 291981,
+        "max_kbs": 1145117
+      },
+      "series": 1,
+      "binary_sha256": "ee187b3e95cd6ca3cfb4fb0f4424481d599fa8507ff188dbc7e40fab513d396e"
+    },
+    {
+      "engine": "L0xRE",
+      "version": "0.3.3",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "phase": "first",
+      "load_s": 5.563958802999878,
+      "requested_draft": "DFlash2 3",
+      "draft_n": 122,
+      "draft_accepted": 53,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 306.7102100003467,
+      "total_ms": 1278.8572260005822,
+      "decode_tps": 97.72184498478879,
+      "output_equal_in_pair": true,
+      "samples": 14,
+      "vram_mib": 10493,
+      "rss_mib": 8507.2890625,
+      "swap_mib": 0.0,
+      "max_temp_c": 61,
+      "rx": {
+        "n": 14,
+        "mean_kbs": 4690676.857142857,
+        "max_kbs": 13850244
+      },
+      "tx": {
+        "n": 14,
+        "mean_kbs": 439428.28571428574,
+        "max_kbs": 1469140
+      },
+      "series": 2,
+      "binary_sha256": "42507ba6bf18e44488b02e16d134305a51aca7daa1e2895d0ba36d51e1dbb7f5"
+    },
+    {
+      "engine": "L0xRE",
+      "version": "0.3.3",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "phase": "repeat",
+      "load_s": 5.563958802999878,
+      "requested_draft": "DFlash2 3",
+      "draft_n": 122,
+      "draft_accepted": 53,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 110.97690899987356,
+      "total_ms": 947.5836169995091,
+      "decode_tps": 113.5539544347538,
+      "output_equal_in_pair": true,
+      "samples": 10,
+      "vram_mib": 10493,
+      "rss_mib": 8527.96875,
+      "swap_mib": 0.0,
+      "max_temp_c": 63,
+      "rx": {
+        "n": 10,
+        "mean_kbs": 1909037.6,
+        "max_kbs": 4240429
+      },
+      "tx": {
+        "n": 10,
+        "mean_kbs": 250790.5,
+        "max_kbs": 871728
+      },
+      "series": 2,
+      "binary_sha256": "42507ba6bf18e44488b02e16d134305a51aca7daa1e2895d0ba36d51e1dbb7f5"
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "ISTA-DASLab IQ3_S",
+      "kv": "Q8",
+      "context": 1024,
+      "phase": "first",
+      "load_s": 5.6739701259994035,
+      "requested_draft": "off",
+      "draft_n": null,
+      "draft_accepted": null,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 366.7100369993932,
+      "total_ms": 1821.0041949996594,
+      "decode_tps": 65.32378575365398,
+      "output_equal_in_pair": true,
+      "samples": 19,
+      "vram_mib": 11345,
+      "rss_mib": 7524.1484375,
+      "swap_mib": 0.0,
+      "max_temp_c": 62,
+      "rx": {
+        "n": 19,
+        "mean_kbs": 2289421.8421052634,
+        "max_kbs": 12963281
+      },
+      "tx": {
+        "n": 19,
+        "mean_kbs": 378497.15789473685,
+        "max_kbs": 1426660
+      },
+      "series": 3,
+      "binary_sha256": "d4fe28350564c8953cef1b2f91e4cbd14f4dbab2f4d31819885d52ce44654e1a"
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "ISTA-DASLab IQ3_S",
+      "kv": "Q8",
+      "context": 1024,
+      "phase": "repeat",
+      "load_s": 5.6739701259994035,
+      "requested_draft": "off",
+      "draft_n": null,
+      "draft_accepted": null,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 206.89093800046976,
+      "total_ms": 1625.4373480005597,
+      "decode_tps": 66.96996258303172,
+      "output_equal_in_pair": true,
+      "samples": 18,
+      "vram_mib": 11345,
+      "rss_mib": 7525.69140625,
+      "swap_mib": 0.0,
+      "max_temp_c": 64,
+      "rx": {
+        "n": 18,
+        "mean_kbs": 2529168.888888889,
+        "max_kbs": 13328222
+      },
+      "tx": {
+        "n": 18,
+        "mean_kbs": 378154.3333333333,
+        "max_kbs": 1156347
+      },
+      "series": 3,
+      "binary_sha256": "d4fe28350564c8953cef1b2f91e4cbd14f4dbab2f4d31819885d52ce44654e1a"
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "Unsloth UD-IQ4_XS",
+      "kv": "Q8",
+      "context": 1024,
+      "phase": "first",
+      "load_s": 8.262940229999913,
+      "requested_draft": "off",
+      "draft_n": null,
+      "draft_accepted": null,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 430.0239340000189,
+      "total_ms": 2021.150538999791,
+      "decode_tps": 59.70612250557749,
+      "output_equal_in_pair": true,
+      "samples": 22,
+      "vram_mib": 11501,
+      "rss_mib": 10215.46875,
+      "swap_mib": 0.0,
+      "max_temp_c": 61,
+      "rx": {
+        "n": 22,
+        "mean_kbs": 7665218.318181818,
+        "max_kbs": 20612158
+      },
+      "tx": {
+        "n": 22,
+        "mean_kbs": 1082798.6363636365,
+        "max_kbs": 3567480
+      },
+      "series": 4,
+      "binary_sha256": "d4fe28350564c8953cef1b2f91e4cbd14f4dbab2f4d31819885d52ce44654e1a"
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "Unsloth UD-IQ4_XS",
+      "kv": "Q8",
+      "context": 1024,
+      "phase": "repeat",
+      "load_s": 8.262940229999913,
+      "requested_draft": "off",
+      "draft_n": null,
+      "draft_accepted": null,
+      "prompt_n": 47,
+      "predicted_n": 96,
+      "cache_n": 0,
+      "first_ms": 276.31037999981345,
+      "total_ms": 1824.6888159992523,
+      "decode_tps": 61.354509848026865,
+      "output_equal_in_pair": true,
+      "samples": 20,
+      "vram_mib": 11501,
+      "rss_mib": 10215.65625,
+      "swap_mib": 0.0,
+      "max_temp_c": 63,
+      "rx": {
+        "n": 20,
+        "mean_kbs": 6598786.2,
+        "max_kbs": 14625927
+      },
+      "tx": {
+        "n": 20,
+        "mean_kbs": 778539.6,
+        "max_kbs": 2302587
+      },
+      "series": 4,
+      "binary_sha256": "d4fe28350564c8953cef1b2f91e4cbd14f4dbab2f4d31819885d52ce44654e1a"
+    }
+  ],
+  "summary": [
+    {
+      "engine": "HoshiroEngine",
+      "version": "0.5.0",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "requested_draft": "DFlash2 3",
+      "phase": "first",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 245.77829800000472,
+        "min": 245.77829800000472,
+        "max": 245.77829800000472
+      },
+      "total_ms": {
+        "median": 1090.3511940005046,
+        "min": 1090.3511940005046,
+        "max": 1090.3511940005046
+      },
+      "decode_tps": {
+        "median": 112.48288981315329,
+        "min": 112.48288981315329,
+        "max": 112.48288981315329
+      },
+      "load_s": {
+        "median": 9.458800763,
+        "min": 9.458800763,
+        "max": 9.458800763
+      }
+    },
+    {
+      "engine": "HoshiroEngine",
+      "version": "0.5.0",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "requested_draft": "DFlash2 3",
+      "phase": "repeat",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 145.67529000032664,
+        "min": 145.67529000032664,
+        "max": 145.67529000032664
+      },
+      "total_ms": {
+        "median": 893.6066920005032,
+        "min": 893.6066920005032,
+        "max": 893.6066920005032
+      },
+      "decode_tps": {
+        "median": 127.01699613887527,
+        "min": 127.01699613887527,
+        "max": 127.01699613887527
+      },
+      "load_s": {
+        "median": 9.458800763,
+        "min": 9.458800763,
+        "max": 9.458800763
+      }
+    },
+    {
+      "engine": "L0xRE",
+      "version": "0.3.3",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "requested_draft": "DFlash2 3",
+      "phase": "first",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 306.7102100003467,
+        "min": 306.7102100003467,
+        "max": 306.7102100003467
+      },
+      "total_ms": {
+        "median": 1278.8572260005822,
+        "min": 1278.8572260005822,
+        "max": 1278.8572260005822
+      },
+      "decode_tps": {
+        "median": 97.72184498478879,
+        "min": 97.72184498478879,
+        "max": 97.72184498478879
+      },
+      "load_s": {
+        "median": 5.563958802999878,
+        "min": 5.563958802999878,
+        "max": 5.563958802999878
+      }
+    },
+    {
+      "engine": "L0xRE",
+      "version": "0.3.3",
+      "weights": "V4-Mid",
+      "kv": "Q4",
+      "context": 1024,
+      "requested_draft": "DFlash2 3",
+      "phase": "repeat",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 110.97690899987356,
+        "min": 110.97690899987356,
+        "max": 110.97690899987356
+      },
+      "total_ms": {
+        "median": 947.5836169995091,
+        "min": 947.5836169995091,
+        "max": 947.5836169995091
+      },
+      "decode_tps": {
+        "median": 113.5539544347538,
+        "min": 113.5539544347538,
+        "max": 113.5539544347538
+      },
+      "load_s": {
+        "median": 5.563958802999878,
+        "min": 5.563958802999878,
+        "max": 5.563958802999878
+      }
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "ISTA-DASLab IQ3_S",
+      "kv": "Q8",
+      "context": 1024,
+      "requested_draft": "off",
+      "phase": "first",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 366.7100369993932,
+        "min": 366.7100369993932,
+        "max": 366.7100369993932
+      },
+      "total_ms": {
+        "median": 1821.0041949996594,
+        "min": 1821.0041949996594,
+        "max": 1821.0041949996594
+      },
+      "decode_tps": {
+        "median": 65.32378575365398,
+        "min": 65.32378575365398,
+        "max": 65.32378575365398
+      },
+      "load_s": {
+        "median": 5.6739701259994035,
+        "min": 5.6739701259994035,
+        "max": 5.6739701259994035
+      }
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "ISTA-DASLab IQ3_S",
+      "kv": "Q8",
+      "context": 1024,
+      "requested_draft": "off",
+      "phase": "repeat",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 206.89093800046976,
+        "min": 206.89093800046976,
+        "max": 206.89093800046976
+      },
+      "total_ms": {
+        "median": 1625.4373480005597,
+        "min": 1625.4373480005597,
+        "max": 1625.4373480005597
+      },
+      "decode_tps": {
+        "median": 66.96996258303172,
+        "min": 66.96996258303172,
+        "max": 66.96996258303172
+      },
+      "load_s": {
+        "median": 5.6739701259994035,
+        "min": 5.6739701259994035,
+        "max": 5.6739701259994035
+      }
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "Unsloth UD-IQ4_XS",
+      "kv": "Q8",
+      "context": 1024,
+      "requested_draft": "off",
+      "phase": "first",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 430.0239340000189,
+        "min": 430.0239340000189,
+        "max": 430.0239340000189
+      },
+      "total_ms": {
+        "median": 2021.150538999791,
+        "min": 2021.150538999791,
+        "max": 2021.150538999791
+      },
+      "decode_tps": {
+        "median": 59.70612250557749,
+        "min": 59.70612250557749,
+        "max": 59.70612250557749
+      },
+      "load_s": {
+        "median": 8.262940229999913,
+        "min": 8.262940229999913,
+        "max": 8.262940229999913
+      }
+    },
+    {
+      "engine": "llama.cpp",
+      "version": "15dd768",
+      "weights": "Unsloth UD-IQ4_XS",
+      "kv": "Q8",
+      "context": 1024,
+      "requested_draft": "off",
+      "phase": "repeat",
+      "prompt_n": 47,
+      "runs": 1,
+      "first_ms": {
+        "median": 276.31037999981345,
+        "min": 276.31037999981345,
+        "max": 276.31037999981345
+      },
+      "total_ms": {
+        "median": 1824.6888159992523,
+        "min": 1824.6888159992523,
+        "max": 1824.6888159992523
+      },
+      "decode_tps": {
+        "median": 61.354509848026865,
+        "min": 61.354509848026865,
+        "max": 61.354509848026865
+      },
+      "load_s": {
+        "median": 8.262940229999913,
+        "min": 8.262940229999913,
+        "max": 8.262940229999913
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Напиши на Python функцию, которая считает частоту слов в тексте, и три примера её вызова."
+    }
+  ],
+  "temperature": 0,
+  "seed": 42,
+  "reasoning_effort": "off",
+  "cache_prompt": false,
+  "max_tokens": 96
+}

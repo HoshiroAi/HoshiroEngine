@@ -3,7 +3,7 @@
 import math
 
 
-def parse_done(line, generated):
+def parse_done(line, generated, *, max_depth=3,context=4096,max_proposals=None):
     tag,count,eos,ttft,decode,total,*extra=line.split()
     if tag!=b'DONE' or int(count)!=generated or generated<0 or eos not in (b'0',b'1'):
         raise RuntimeError('Неполная выдача')
@@ -20,8 +20,8 @@ def parse_done(line, generated):
         depth,calls,proposed,accepted,rollbacks,solo,paused,discarded=counts
         draft,verify,rollback=map(float,extra[9:12])
         waves=calls-discarded
-        if (min(counts)<0 or depth>3 or (depth==0 and calls)
-                or not waves<=proposed<=waves*depth or accepted>proposed
+        if (min(counts)<0 or depth>max_depth or (depth==0 and calls)
+                or not waves<=proposed<=waves*(max_proposals or depth) or accepted>proposed
                 or rollbacks>waves or paused+discarded>solo
                 or not all(math.isfinite(x) and x>=0 for x in (draft,verify,rollback))):
             raise RuntimeError('Несогласованные счётчики DFlash2')
@@ -36,7 +36,7 @@ def parse_done(line, generated):
             timings['dflash'].update(solo_ms=one,inject_ms=inject,swap_bytes=moved,build_ms=build)
         if extra[0] in (b'D3',b'D4'):
             hit,cut=map(int,extra[16:18])
-            if not 0<=hit<=cut<4096 or hit%128 or cut%128:
+            if not 0<=hit<=cut<context or hit%128 or cut%128:
                 raise RuntimeError('Граница кеша истории')
             timings.update(prefix_hit=hit,prefix_saved=cut)
         if extra[0]==b'D4':

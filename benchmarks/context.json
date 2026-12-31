@@ -1,0 +1,64 @@
+{
+  "profile": "qwen4-mid-12gb",
+  "task": "transport-ru",
+  "effort": "off",
+  "length": 3984,
+  "sha256": "3b4590b07a1b70973364d9a0aa24f2befbaa68fae0c17928cf81204c9e48f96c",
+  "ids_file_sha256": "2e57e07456d454538e841072c54a0f5805c043288af94195bf970209d7b60368",
+  "prompt_sha256": "750bcee226127e1832fe6f8c82338546b7fb4ec0db7fa434049222126c129cfa",
+  "user_sha256": "f2ec189ba2e3a7e7b610ce6c94e5e877d365a28d44ebe24df451f78c15fc171a",
+  "template_sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+  "opening_ids": [
+    248045,
+    8678,
+    198,
+    24342,
+    286,
+    4879,
+    369,
+    716,
+    310,
+    974,
+    13,
+    248046,
+    198,
+    248045,
+    846,
+    198
+  ],
+  "closing_ids": [
+    248046,
+    198,
+    248045,
+    74455,
+    198,
+    248068,
+    248069
+  ],
+  "ngrams": [
+    {
+      "n": 4,
+      "total": 3981,
+      "distinct": 3879,
+      "singletons": 3805,
+      "max_occurrences": 5
+    },
+    {
+      "n": 8,
+      "total": 3977,
+      "distinct": 3977,
+      "singletons": 3977,
+      "max_occurrences": 1
+    },
+    {
+      "n": 16,
+      "total": 3969,
+      "distinct": 3969,
+      "singletons": 3969,
+      "max_occurrences": 1
+    }
+  ],
+  "language": "ru",
+  "synthetic": true,
+  "release": "0.5.0"
+}

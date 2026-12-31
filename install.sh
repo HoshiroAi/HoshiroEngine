@@ -25,10 +25,10 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-TAG = 'v0.4.13'
-NAME = 'HoshiroEngine-0.4.13-linux-x86_64-rtx'
+TAG = 'v0.5.0'
+NAME = 'HoshiroEngine-0.5.0-linux-x86_64-rtx'
 BASE = 'https://github.com/HoshiroAi/HoshiroEngine/releases/download/' + TAG
-SHA256 = '0a7d46598c14179cb7c6d2ec26f3692802c62cff376514df5891ebb0e5d7ef4c'
+SHA256 = 'd3f5342bc30e3f2cb840de6ed51ea1793859beb680b28fbe0c2432cd392e269c'
 KEY = b"""-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvWtXkUsiX/H8Y19yXY5h
 uXpJ8BEqwReYLMy5ASTJpADp5rDGUpWkOHO9hzeEbISkUFhMhdjCZnfDFDUhjADy
@@ -92,13 +92,11 @@ def preflight(online, strict=False):
                    stdout=sp.DEVNULL, timeout=10).returncode == 0,
             'Нужны cgroup v2 и активная пользовательская сессия systemd.')
     info, meta = machine(), rtx_metadata()
-    report = plan_report(info, meta)
-    describe(report)
-    if not report['eligible']:
-        if strict:
-            raise ValueError('Сейчас запуск невозможен.')
-        install_profile(info, meta)
-        print('Установка возможна. Перед запуском освободите память и проверьте hoshiro plan.')
+    install_profile(info, meta)
+    gpu=info['gpu'][0]
+    print(f"{gpu['name']} · SM {gpu['cc']} · драйвер {gpu['driver']}")
+    print(f"Доступно {gpu['free']} из {gpu['total']} МиБ VRAM и {info['ram']} из {info['total_ram']} МиБ RAM.")
+    print('План памяти выбранной модели можно проверить после установки командой hoshiro plan.')
     check_wsl()
     require(not os.path.lexists(CLI) or (CLI.is_symlink() and CLI.readlink() == ROOT/'current/hoshiro.py'),
             'Файл ~/.local/bin/hoshiro уже занят другой программой.')
@@ -596,10 +594,10 @@ def install(tmp, archive):
     key = tmp / 'hoshiro.pub'
     key.write_bytes(KEY)
     if archive is None:
-        print('Загружаю HoshiroEngine 0.4.13 с GitHub (439 МиБ)…', flush=True)
+        print('Загружаю HoshiroEngine 0.5.0 с GitHub (448 МиБ)…', flush=True)
         archive = tmp / (NAME + '.tar')
         download(NAME + '.tar.sig', str(archive) + '.sig', 4096)
-        download(NAME + '.tar', archive, 459960320)
+        download(NAME + '.tar', archive, 468838400)
     signature = Path(str(archive) + '.sig')
     require(archive.is_file() and signature.is_file(), 'Нужны файлы .tar и .tar.sig в одном каталоге.')
     print('Проверяю SHA-256 и подпись пакета…', flush=True)
@@ -632,7 +630,7 @@ def main():
     parser = argparse.ArgumentParser(prog='sh install.sh', description='Установка HoshiroEngine для настольных GeForce RTX 30, 40 и 50')
     parser.add_argument('--archive', type=Path, help='Локальный .tar с подписью .tar.sig рядом')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--models', type=Path, help='Сразу подключить каталог Qwen4 Mid и DFlash2')
+    group.add_argument('--models', type=Path, help='Подключить каталог Qwen4 V4-Mid и DFlash2')
     group.add_argument('--model-only', action='store_true', help='Только пошаговое подключение моделей')
     group.add_argument('--no-models', action='store_true', help='Установить только движок')
     group.add_argument('--check', action='store_true', help='Только проверить системные требования')
@@ -650,7 +648,7 @@ def main():
             print('Системные требования выполнены.')
             return
         if not (args.models or args.no_models) and os.isatty(3):
-            print('Шаг 1 из 3. Установка HoshiroEngine', flush=True)
+            print('Установка HoshiroEngine', flush=True)
         ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='setup-', dir=ROOT) as folder:
             install(Path(folder), args.archive)
@@ -661,15 +659,10 @@ def main():
         print('Подключить модель позже можно командой sh install.sh --model-only')
         return
     else:
+        if not CLI.is_file():
+            raise ValueError('Сначала установите HoshiroEngine.')
         with os.fdopen(3, 'r') as answers:
-            def ask(message):
-                print(message, end='', flush=True)
-                line=answers.readline()
-                if not line:raise EOFError()
-                return line.rstrip('\n')
-            if not pull_weights(ask=ask, first_step=1 if args.model_only else 2):
-                print('Продолжить можно командой sh install.sh --model-only')
-                return
+            sp.run([CLI,'setup'],stdin=answers,check=True)
     if not CLI.is_file():
         return
     print('Запуск веб-чата и API на http://127.0.0.1:8080/')

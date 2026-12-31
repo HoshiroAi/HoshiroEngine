@@ -1,0 +1,1388 @@
+[
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-low",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-low",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "l0xre-qwen4-v4-high",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hoshiro-qwen4-v4-high",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "l0xre-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "hoshiro-qwen4-v4-mid",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ista-3",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ista-3",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "strata-ud-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "strata-ud-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "strata-ista-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "strata-ista-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "strata-ud-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "strata-ud-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "strata-ista-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "strata-ista-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hotrod-ud-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hotrod-ud-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hotrod-ista-4-r4",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "hotrod-ista-4-r4",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "bel-ista-3-dio3072",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "bel-ista-3-dio3072",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ista-3-dio3072",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ista-3-dio3072",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ud-3-dio512",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "bel-ud-3-dio512",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 2,
+    "matches_4": 0,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 1,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 5,
+    "matches_4": 6,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ista-18-dio-m1536",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 7,
+    "matches_4": 11,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-context",
+    "series": "llama-ud-21-dio-m768",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 6,
+    "matches_4": 10,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 2,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-code",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 9,
+    "matches_4": 7,
+    "matches_16": 0
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "first",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  },
+  {
+    "case": "qwen4-long",
+    "series": "atx-1",
+    "round": 3,
+    "phase": "repeat",
+    "longest_copy": 96,
+    "matches_4": 93,
+    "matches_16": 81
+  }
+]

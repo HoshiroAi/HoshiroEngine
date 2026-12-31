@@ -21,6 +21,7 @@ function fit(){
 }
 function busy(value){
   active=value;
+  window.hoshiroOptions?.refresh(current,!!active);
   $('send').replaceChildren(icon(active?'square':'arrow'));
   $('send').setAttribute('aria-label',active?'Остановить':'Отправить');
   for(const id of ['new','prefs','json','review'])$(id).disabled=!!active;
@@ -50,6 +51,7 @@ function select(thread){
   if(active)return;
   if(current)current.draft=$('input').value;
   current=thread;
+  window.hoshiroOptions?.refresh(current,false);
   $('input').value=thread.draft||'';
   if(narrow())document.body.classList.remove('toggle');
   status('');draw();fit();$('input').focus();
@@ -93,7 +95,7 @@ function draw(){
   $('feed').replaceChildren();
   let total=0;
   for(const [i,m] of messages.entries()){
-    if(m.role==='user'){$('feed').append(node('article',m.content,'user'));continue}
+    if(m.role==='user'){$('feed').append(node('article',(m.file?'▧ '+m.file.name+'\n':'')+m.content,'user'));continue}
     const content=bot();
     format(content,m.content||'Нет видимого ответа.');
     const bar=node('div','','actions');
@@ -102,7 +104,7 @@ function draw(){
       const retry=node('button','Повторить','retry');
       retry.onclick=()=>{
         if(active)return;
-        messages.pop();const original=messages.pop();run(original.content);
+        messages.pop();const original=messages.pop();run(original.content,original.file);
       };
       bar.append(retry);
     }
@@ -139,15 +141,15 @@ async function streamResponse(response,onEvent){
     }
   }
 }
-async function run(text){
-  if(!text||active)return;
+async function run(text,file=current.file){
+  if(!text||active||window.hoshiroOptions?.loading())return;
   const ctrl=new AbortController();
   const history=current.messages;
   const messages=history.filter(m=>!m.skip).map(({role,content})=>({role,content}));
   const system=$('system').value.trim();
   if(system)messages.unshift({role:'system',content:system});
   messages.push({role:'user',content:text});
-  history.push({role:'user',content:text});
+  history.push({role:'user',content:text,file});delete current.file;
   $('input').value=''; status('');draw();busy(ctrl);
   const target=bot();target.append(node('span','Модель думает…','wait'));scroll();
   const response={role:'assistant',content:''};
@@ -155,6 +157,7 @@ async function run(text){
     const req={model,messages,temperature:0,stream:true,stream_options:{include_usage:true},
       max_completion_tokens:Number($('limit').value),fit_context:true,review:$('review').checked,
       response_format:{type:$('json').checked?'json_object':'text'}};
+    window.hoshiroOptions?.prepare(req,history);
     const result=await fetch(base+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(req),signal:ctrl.signal});
     await streamResponse(result,data=>{
@@ -177,7 +180,7 @@ async function run(text){
     if(ctrl.signal.aborted&&response.content){
       response.note='Остановлено';history.push(response);
     }else{
-      history.pop();$('input').value=text;
+      history.pop();current.file=file;$('input').value=text;
       status(ctrl.signal.aborted?'Генерация остановлена.':e.message);
     }
   }finally{draw();busy(null);$('input').focus();health()}

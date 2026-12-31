@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Локальная сессия Windows x64. Модель исполняется в hoshiro-mid-cli.exe."""
+"""Локальная сессия Windows x64. Вычисления выполняются в нативном процессе."""
 import argparse
 from contextlib import ExitStack
 import ctypes as c
@@ -223,6 +223,10 @@ def serve(meta, args):
 
 def main(meta, argv):
     h.require(set(meta['files']) == h.package_files(meta), 'Неожиданный состав комплекта')
+    if argv[:1]==['legacy']:
+        argv=argv[1:]
+    elif meta.get('model_catalog')==h.V4_CLIENT:
+        return h.catalog_client(meta,argv)
     p = argparse.ArgumentParser(prog='hoshiro.cmd')
     p.add_argument('--version',action='version',version=meta['version'])
     commands = p.add_subparsers(dest='action',required=True)

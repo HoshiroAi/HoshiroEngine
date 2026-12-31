@@ -1,0 +1,10 @@
+# Для проверки SHA-256 установщиков важен каждый байт, включая переводы строк.
+/install.cmd -text whitespace=cr-at-eol
+/install.sh -text
+/SHA256SUMS -text
+/hoshiro.pub -text
+/benchmarks/*.ids -text
+/benchmarks/context*.txt -text
+/benchmarks/*.csv -text
+# Сохранять исходные переводы строк лицензии из пакета MarkupSafe.
+/LICENSE-markupsafe.txt -text whitespace=cr-at-eol

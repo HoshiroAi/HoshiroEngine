@@ -6,8 +6,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.5.0"><strong>Скачать 0.5.0</strong></a> &nbsp;·&nbsp;
-  <a href="#windows">Windows</a> &nbsp;·&nbsp;
+  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.5.1"><strong>Скачать 0.5.1</strong></a> &nbsp;·&nbsp;
+  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Setup.exe">Windows · Setup</a> &nbsp;·&nbsp;
+  <a href="https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe">Windows · Offline</a> &nbsp;·&nbsp;
   <a href="#linux">Linux</a> &nbsp;·&nbsp;
   <a href="#weights">Модели</a> &nbsp;·&nbsp;
   <a href="#requirements">Видеокарты</a> &nbsp;·&nbsp;
@@ -20,11 +21,19 @@
 Вычислительное ядро на C++ и CUDA распределяет веса между видеокартой, оперативной памятью и диском.
 Например, для Qwen4 V4-Mid с DFlash2 на диске нужно 33,92 ГиБ. Генерация проверена на GeForce RTX 3060 с 12 ГиБ видеопамяти.
 
-В **0.5.0** доступны девять вариантов весов для **Qwen4-35B-A3B, Muse Glimmer 1.5 30B, Inkling 2 Mini и Qwen3.8 27B**.
+Доступны девять вариантов весов для **Qwen4-35B-A3B, Muse Glimmer 1.5 30B, Inkling 2 Mini и Qwen3.8 27B**.
 Можно открыть чат в браузере или подключить редактор к локальному API. Для работы с изображениями предусмотрен дополнительный модуль.
 После установки и подключения нужных файлов генерация работает без интернета.
 
+## Что нового в 0.5.1
+
+**Длинные диалоги с Qwen4 V4-Mid.** В текстовом чате включено [«Авто 1М»](#auto-context). Первый блок рассчитан на 16К токенов. Кеш растёт по мере необходимости. До 64К весь кеш может оставаться на GPU, если есть свободная видеопамять. Для более длинных запросов используется RAM.
+
+**Установка в Windows.** Доступны [небольшой установщик](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Setup.exe) и [полный пакет без сети](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe). Через графический мастер можно выбрать одну из девяти моделей и подключить свои GGUF. [Быстрый старт для Windows и Linux](#start).
+
 ## Скорость на RTX 3060
+
+Результаты сравнений ниже получены для **0.5.0**. Для 0.5.1 отдельно приведена [проверка динамического окна](#auto-context).
 
 **Qwen4 V4-Mid на русском задании.** На входе 3984 токена с данными о 18 автобусных маршрутах. На выходе первые 96 токенов ответа. HoshiroEngine показал **104,5 ток/с** в первом запросе и **117,5 ток/с** при повторе без кеша префикса. Это медианы трёх запусков на одной RTX 3060 с 12 ГиБ VRAM.
 
@@ -78,21 +87,37 @@
 <a id="start"></a>
 ## Быстрый старт
 
-1. Проверьте [видеокарту и запас памяти](#requirements). При обновлении с 0.4.13 сначала прочтите [как сохранить прежний Mid](#upgrade).
-2. Выполните команды для своей системы в пустой папке. Установщик сверит архив с контрольной суммой и проверит подпись.
-3. В [мастере подключения](#weights) выберите `1` для скачивания или `2` для файлов на диске. По умолчанию выбран **Qwen4 V4-Mid**. Для другой модели выберите `0` и затем запустите `setup --profile` с именем из таблицы.
+Проверьте [видеокарту и запас памяти](#requirements). При обновлении закройте запущенный чат. Для перехода с 0.4.13 предусмотрена [отдельная инструкция](#upgrade).
 
 <a id="windows"></a>
 ### Windows 10 или 11
 
-Потребуются Windows 10 22H2 или Windows 11 x64, нативный Python 3.10+ x64, PowerShell, `curl.exe` и драйвер NVIDIA R620 или новее.
-Вычислительное ядро запускается как программа Windows без WSL.
+Понадобятся Windows 10 22H2 или Windows 11 x64, совместимая GeForce RTX и драйвер NVIDIA R620 или новее. Оба EXE устанавливают нативную версию для текущего пользователя. Встроены Python x64 и графический выбор модели. Устанавливать WSL и Python отдельно не требуется.
 
-**Установка в PowerShell**
+| Выберите один файл | Когда использовать |
+| --- | --- |
+| [**Скачать Setup.exe** · 25 МБ](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Setup.exe) | Скачает во время установки подписанный пакет движка с библиотеками CUDA |
+| [**Скачать Offline.exe** · 470 МБ](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe) | Уже содержит движок и библиотеки CUDA. Подходит для установки без интернета |
+
+1. Запустите скачанный EXE. В меню «Пуск» появятся **HoshiroEngine** и **Модели HoshiroEngine**. Ярлык чата на рабочем столе можно отключить в мастере.
+2. Откройте **Модели HoshiroEngine**. Выберите модель и укажите папку с файлами GGUF. Для DFlash2 можно указать отдельную папку или снять галочку. Если файлов нет, включите загрузку недостающих весов и подтвердите объём.
+3. Нажмите **Подключить**. Мастер проверит размеры и SHA-256. Готовые файлы останутся на месте. После проверки откройте **HoshiroEngine** для запуска локального веб-чата.
+
+<p align="center">
+  <img src="assets/windows-setup.png" alt="Автономная установка HoshiroEngine" width="48%">
+  <img src="assets/windows-models.png" alt="Выбор модели, DFlash2 и способа подключения весов" width="48%">
+</p>
+
+Веса и драйвер NVIDIA в EXE не входят. Для загрузки весов нужен системный `curl.exe`. Установщики имеют [отдельные подписи проекта](#offline). Подписи Authenticode у них нет, Windows может показать предупреждение о неизвестном издателе.
+
+<details>
+<summary>Установка из PowerShell с системным Python</summary>
+
+Для сценария `install.cmd` нужны нативный Python x64 от 3.10, PowerShell и `curl.exe`. Выполните в пустой папке
 
 ```powershell
-curl.exe -fL --retry 3 -o install.cmd https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/install.cmd
-if ($LASTEXITCODE -eq 0 -and (Get-FileHash .\install.cmd -Algorithm SHA256).Hash -eq '8150fad0c5de84e20400ea126dcdb40d9d2f6277197ccbd30a59de699296055b') {
+curl.exe -fL --retry 3 -o install.cmd https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/install.cmd
+if ($LASTEXITCODE -eq 0 -and (Get-FileHash .\install.cmd -Algorithm SHA256).Hash -eq 'f96be9b54e9f5d1f1479c1b00de4cefe7d646c115842be27a47b203990fc10a7') {
     .\install.cmd
 } else {
     throw 'Ошибка загрузки или несовпадение SHA-256 установщика'
@@ -107,6 +132,8 @@ if ($LASTEXITCODE -eq 0 -and (Get-FileHash .\install.cmd -Algorithm SHA256).Hash
 
 После загрузки модели чат откроется в браузере. В дальнейшем можно открывать `start.cmd` из папки `%LOCALAPPDATA%\HoshiroEngine`. Для работы только с API добавьте к команде `--no-browser`.
 
+</details>
+
 <a id="linux"></a>
 ### Linux
 
@@ -115,9 +142,11 @@ if ($LASTEXITCODE -eq 0 -and (Get-FileHash .\install.cmd -Algorithm SHA256).Hash
 
 **Установка в терминале**
 
+Выполните команды в пустой папке. После проверки архива и его подписи мастер предложит скачать веса (`1`) или указать путь к готовым файлам (`2`). По умолчанию выбран Qwen4 V4-Mid. Для другой модели выберите `0` и затем выполните `setup --profile` с именем из [таблицы](#weights).
+
 ```sh
-curl -fL --retry 3 -o install.sh https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/install.sh &&
-  echo '8e441ee403f3ddef0b4258bb206d9dbff08e94aaad4772c3aa12e82576027dc6  install.sh' | sha256sum -c - &&
+curl -fL --retry 3 -o install.sh https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/install.sh &&
+  echo '25be96c663869f9d52f5e1a3d3eca43ae64b657c729eb9b97b21c6b8c9ba44f9  install.sh' | sha256sum -c - &&
   sh install.sh
 ```
 
@@ -135,7 +164,7 @@ curl -fL --retry 3 -o install.sh https://github.com/HoshiroAi/HoshiroEngine/rele
 
 ![Пример интерфейса чата HoshiroEngine со списком диалогов и полем ввода](assets/web-chat.webp)
 
-*Пример интерфейса предыдущего Mid. В 0.5.0 в заголовке отображаются активная модель и глубина DFlash2.*
+*Пример интерфейса предыдущего Mid. В версии 0.5 в заголовке отображаются активная модель и глубина DFlash2.*
 
 В разделе «Параметры» доступны настройки генерации. Возможности зависят от активной модели.
 Диалоги хранятся в памяти вкладки до перезагрузки страницы.
@@ -165,7 +194,7 @@ curl -fL --retry 3 -o install.sh https://github.com/HoshiroAi/HoshiroEngine/rele
 
 ### Как подключить модель
 
-Мастер сначала запросит основную модель, затем DFlash2. Для Qwen4 положите обе основные части GGUF в одну папку.
+В Windows можно воспользоваться [графическим выбором](#windows). В терминале мастер сначала запросит основную модель, затем DFlash2. Для Qwen4 положите обе основные части GGUF в одну папку.
 
 | Действие | Что произойдёт |
 | --- | --- |
@@ -227,8 +256,8 @@ CUDA Runtime и cuBLAS входят в поставку. Компилятор и
 | RTX 40 · SM89 | 4060, 4060 Ti, 4070, 4070 SUPER, 4070 Ti, 4070 Ti SUPER, 4080, 4080 SUPER, 4090, 4090 D |
 | RTX 50 · SM120 | 5050, 5060, 5060 Ti, 5070, 5070 Ti, 5080, 5090, 5090 D, 5090 D V2 |
 
-- Для установки на Linux нужны от 6 ГиБ VRAM и 3 ГиБ места на диске. Для Windows — от 8 ГиБ VRAM и 2 ГиБ места. [Место для модели](#weights) учитывается отдельно.
-- **Физические замеры выполнены в Linux на RTX 3060 12 ГиБ.** В Windows проверены состав нативной сборки и установка в Wine. Генерация на физическом ПК с Windows и остальных моделях видеокарт в этом выпуске не проверена.
+- Для установки на Linux нужны от 6 ГиБ VRAM и 3 ГиБ места на диске. Для Windows — от 8 ГиБ VRAM и около 3 ГиБ места на время установки. [Место для модели](#weights) учитывается отдельно.
+- **Физические замеры выполнены в Linux на RTX 3060 12 ГиБ.** Для Windows проверены состав нативной сборки, установка и обновление в Wine, подключение V4-Mid и DFlash2 по SHA-256, откат и удаление. Генерация на физическом ПК с Windows и остальных моделях видеокарт в этом выпуске не проверена.
 - Доступный контекст и возможность запуска конкретной модели зависят от остатка RAM и VRAM. При 12 288 МиБ VRAM в Linux перед запуском нужно минимум 11 600 МиБ свободной VRAM, 16 384 МиБ доступной RAM (`MemAvailable`) и 8192 МиБ свободной RAM (`MemFree`). Последние два показателя относятся к одной оперативной памяти и не складываются. В Windows учитывается также резерв выделения памяти.
 
 Проверить бюджет для своего ПК без загрузки модели можно командой `plan --json`. Перед запуском проверка повторяется. Точное размещение весов ядро определяет после открытия файлов.
@@ -243,6 +272,31 @@ CUDA Runtime и cuBLAS входят в поставку. Компилятор и
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/request-still.webp">
   <img src="assets/request.webp" alt="Путь сообщения от чата и API через токенизатор и слои Qwen4 к ответу" width="100%">
 </picture>
+
+<a id="auto-context"></a>
+### Авто 1М
+
+В текстовом режиме Qwen4 V4-Mid кеш ключей и значений (KV) растёт по мере обработки ввода и генерации ответа. Весь миллион позиций заранее не выделяется.
+
+| Что происходит | Где хранится активный KV |
+| --- | --- |
+| Старт и короткий запрос | Первый блок на 16 384 позиции |
+| Рост до 65 536 позиций | На GPU с шагом 16 384, если хватает VRAM с учётом резерва |
+| Переход за 65 536 или нехватка VRAM | Активная история целиком переносится в RAM. Скорость генерации может снизиться |
+| Следующий короткий запрос после сброса | Снова 16К на GPU при наличии памяти, без перезагрузки весов |
+
+**1 048 576 токенов — верхняя граница**, включая шаблон, историю, новый ввод и ответ. Доступное окно зависит от RAM, VRAM и лимитов процесса. Весь миллион на стенде не проверялся.
+
+По умолчанию «Авто 1М» включено для текстового `qwen4-mid-12gb`, `qwen4-mid-1m` и `qwen4-v4-mid`. У него KV4, поэтому даже при одинаковом вводе продолжение может отличаться от прежнего окна. Для воспроизведения настроек 0.5.0 задайте `serve --ctx-size 4096`. Любое числовое значение задаёт фиксированное окно в пределах профиля. Изображения, снимок префикса, другие форматы KV и профиль 512К сохраняют фиксированный режим.
+
+<details>
+<summary>Проверка 0.5.1 на RTX 3060 12 ГиБ</summary>
+
+В Linux через потоковый API проверены два перехода во время ответа. Для 16 256 входных и 256 выходных токенов окно расширилось до 32К на GPU. Для 65 488 входных и 96 выходных токенов на позиции 65 537 в RAM было перенесено 440 МиБ. На следующем коротком запросе кеш вернулся к 16К на GPU. В обоих случаях текст совпал с контрольным ответом.
+
+В отдельной серии с фиксированными входами сверены 768 токенов с DFlash2 и 384 токена без него с локальным вариантом динамического режима. Для явного окна 4096 ещё 192 токена совпали с 0.5.0. Это проверка конкретных входов, включая переходы границ, при температуре генерации 0 и seed 42. Результат не гарантирует совпадения между KV4 и остальными форматами.
+
+</details>
 
 ### Как учитывается контекст
 
@@ -331,7 +385,7 @@ $r.choices[0].message.content
 
 </details>
 
-- По умолчанию окно контекста составляет **4096 токенов для Qwen4 и 2048 для остальных моделей**. В него входят шаблон, история и ответ. Сервер ограничивает длину ответа остатком окна. Для изменения размера используйте `serve --ctx-size 4096`.
+- Для текста V4-Mid доступен [режим «Авто 1М»](#auto-context). В остальных режимах Qwen4 по умолчанию использует 4096 позиций, другие семейства — 2048. Остаток окна ограничивает длину ответа. `GET /health` сообщает режим `context_mode` и верхний предел `context`. В автоматическом режиме также доступны `context_step` и `gpu_context_limit`.
 - Включите `"stream": true` для выдачи по частям через SSE. Время до первого токена и время до первого видимого текста могут отличаться из-за рассуждений модели.
 - Параметр `reasoning_effort` зависит от модели. Для Glimmer минимальное значение — `low`.
 - Вызовы функций передаются через `tools` и возвращаются в `tool_calls`. Приложение само их не выполняет. Перед исполнением проверяйте имя функции и аргументы.
@@ -350,6 +404,8 @@ $r.choices[0].message.content
 | Проверить бюджет памяти | `& $h plan --json` | `"$h" plan --json` |
 | Проверить оборудование и SHA-256 весов | `& $h doctor` | `"$h" doctor` |
 | Посмотреть все параметры запуска | `& $h serve --help` | `"$h" serve --help` |
+| Запустить с автоматическим окном | `& $h serve --ctx-size auto` | `"$h" serve --ctx-size auto` |
+| Запустить с окном 4096 | `& $h serve --ctx-size 4096` | `"$h" serve --ctx-size 4096` |
 | Узнать версию | `& $h --version` | `"$h" --version` |
 | Вернуть предыдущую установленную версию | `& $h rollback` | `"$h" rollback` |
 
@@ -357,37 +413,45 @@ $r.choices[0].message.content
 Если не совпадает контрольная сумма модели, сверяйте точную версию и все части с [каталогом](models/catalog.json).
 
 <a id="upgrade"></a>
+### Обновление с 0.5.0
+
+Закройте чат и запустите установщик 0.5.1. Подключённые файлы и пути к весам сохранятся. Для Linux можно выполнить `sh install.sh --no-models` с проверенным сценарием из этого выпуска. При установке для Windows через EXE модель можно оставить прежней, закрыв мастер без подключения новой.
+
+Чтобы удалить вариант Windows с графической установкой, выберите «Параметры → Приложения → HoshiroEngine». При удалении сохраняются файлы моделей и их регистрация. Для установки или удаления в тихом режиме используйте ключ `/S`. Для [сборки мастера](windows/setup/README.md) доступны исходники.
+
 ### Обновление с 0.4.13
 
-Остановите сервер. Скачайте и проверьте установщик 0.5.0 [для своей системы](#start).
+Остановите сервер. Скачайте и проверьте установщик 0.5.1 [для своей системы](#start).
 Сохраните прежнее значение `HOSHIRO_MODELS`, если меняли папку моделей. При несовпадении доверенного ключа прервите установку.
 
 - **Для перехода на V4-Mid** запустите установщик обычным способом. Для V4 нужны две новые основные части GGUF. Файл DFlash2 Q6_K из 0.4.13 можно указать в мастере отдельно.
-- **Для прежнего Mid** в блоке установки замените команду запуска установщика на `.\install.cmd --no-models` или `sh install.sh --no-models`. Затем используйте `& $h legacy serve` в Windows или `"$h" legacy serve` в Linux с переменной из [раздела управления](#manage).
+- **Для прежнего Mid** в блоке установки из терминала замените команду запуска установщика на `.\install.cmd --no-models` или `sh install.sh --no-models`. Затем используйте `& $h legacy serve` в Windows или `"$h" legacy serve` в Linux с переменной из [раздела управления](#manage).
 
 Откат возможен при наличии предыдущей версии на той же платформе. Перед откатом остановите сервер.
 
 <a id="offline"></a>
 ### Установка без сети
 
-Сохраните в одной папке установщик, архив и подпись для нужной системы из [выпуска 0.5.0](https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.5.0).
+В Windows достаточно скачать [автономный EXE](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe) и подготовить файлы модели отдельно. Для него опубликованы [отдельная подпись](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe.sig) и [SHA-256](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Offline.exe.sha256). У сетевого установщика также есть [подпись](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Setup.exe.sig) и [SHA-256](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-Windows-x64-Setup.exe.sha256).
+
+**Для установки из терминала** сохраните в одной папке установщик, архив и подпись для нужной системы из [выпуска 0.5.1](https://github.com/HoshiroAi/HoshiroEngine/releases/tag/v0.5.1).
 Заранее подготовьте GGUF для модели и DFlash2. При подключении укажите путь к ним, выбрав `2`.
 
 | Платформа | Установщик | Архив и подпись |
 | --- | --- | --- |
-| Windows | [install.cmd](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/install.cmd) | [ZIP](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/HoshiroEngine-0.5.0-windows-x86_64-rtx.zip) и [ZIP.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/HoshiroEngine-0.5.0-windows-x86_64-rtx.zip.sig) |
-| Linux | [install.sh](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/install.sh) | [TAR](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/HoshiroEngine-0.5.0-linux-x86_64-rtx.tar) и [TAR.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/HoshiroEngine-0.5.0-linux-x86_64-rtx.tar.sig) |
+| Windows | [install.cmd](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/install.cmd) | [ZIP](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-windows-x86_64-rtx.zip) и [ZIP.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-windows-x86_64-rtx.zip.sig) |
+| Linux | [install.sh](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/install.sh) | [TAR](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-linux-x86_64-rtx.tar) и [TAR.sig](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/HoshiroEngine-0.5.1-linux-x86_64-rtx.tar.sig) |
 
 ```powershell
-.\install.cmd --archive .\HoshiroEngine-0.5.0-windows-x86_64-rtx.zip
+.\install.cmd --archive .\HoshiroEngine-0.5.1-windows-x86_64-rtx.zip
 ```
 
 ```sh
-sh install.sh --archive HoshiroEngine-0.5.0-linux-x86_64-rtx.tar
+sh install.sh --archive HoshiroEngine-0.5.1-linux-x86_64-rtx.tar
 ```
 
 Для самостоятельной проверки доступны [открытый ключ](hoshiro.pub), [контрольные суммы](SHA256SUMS)
-и [подпись списка сумм](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.0/SHA256SUMS.sig).
+и [подпись списка сумм](https://github.com/HoshiroAi/HoshiroEngine/releases/download/v0.5.1/SHA256SUMS.sig).
 Архивы GitHub **Source code** содержат только открытую часть проекта.
 
 ## Лицензии

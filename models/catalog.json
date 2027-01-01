@@ -250,7 +250,7 @@
     },
     "qwen4-mid-12gb": {
       "model": "qwen4-v4-mid",
-      "context": 524288,
+      "context": 1048576,
       "draft": 3
     },
     "qwen4-mid-1m": {

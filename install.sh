@@ -25,10 +25,10 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-TAG = 'v0.5.0'
-NAME = 'HoshiroEngine-0.5.0-linux-x86_64-rtx'
+TAG = 'v0.5.1'
+NAME = 'HoshiroEngine-0.5.1-linux-x86_64-rtx'
 BASE = 'https://github.com/HoshiroAi/HoshiroEngine/releases/download/' + TAG
-SHA256 = 'd3f5342bc30e3f2cb840de6ed51ea1793859beb680b28fbe0c2432cd392e269c'
+SHA256 = '987151bbb0fb208d103457275391b8bae5eed27c80cf109578cdbdc0d76e7f09'
 KEY = b"""-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvWtXkUsiX/H8Y19yXY5h
 uXpJ8BEqwReYLMy5ASTJpADp5rDGUpWkOHO9hzeEbISkUFhMhdjCZnfDFDUhjADy
@@ -594,10 +594,10 @@ def install(tmp, archive):
     key = tmp / 'hoshiro.pub'
     key.write_bytes(KEY)
     if archive is None:
-        print('Загружаю HoshiroEngine 0.5.0 с GitHub (448 МиБ)…', flush=True)
+        print('Загружаю HoshiroEngine 0.5.1 с GitHub (448 МиБ)…', flush=True)
         archive = tmp / (NAME + '.tar')
         download(NAME + '.tar.sig', str(archive) + '.sig', 4096)
-        download(NAME + '.tar', archive, 468838400)
+        download(NAME + '.tar', archive, 468858880)
     signature = Path(str(archive) + '.sig')
     require(archive.is_file() and signature.is_file(), 'Нужны файлы .tar и .tar.sig в одном каталоге.')
     print('Проверяю SHA-256 и подпись пакета…', flush=True)

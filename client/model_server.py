@@ -20,7 +20,7 @@ from .chat_models import Answer, Format, as_json, fail
 from .chat_timings import parse_done
 from .vision import picture
 from . import groups
-from models.weights import CAT, paths
+from models.weights import CAT, paths, resolve
 from models.tuning import configure, fast_option
 
 WEB = Path(__file__).with_name('web')
@@ -35,9 +35,58 @@ ASSETS = {'/': ('index.html', 'text/html'), '/index.html': ('index.html', 'text/
           '/app.js': ('app.js', 'text/javascript'), '/style.css': ('style.css', 'text/css')}
 
 
+AUTO_CONTEXT = 1048576
+AUTO_STEP = 16384
+GPU_CONTEXT = 65536
+
+
+def context_size(value):
+    if value == 'auto':
+        return value
+    n = int(value)
+    if n < 32:
+        raise argparse.ArgumentTypeError('Контекст должен быть от 32 токенов или auto')
+    return n
+
+
+def context_policy(args):
+    # Повторный запуск после подключения весов использует те же параметры.
+    if hasattr(args, '_dynamic_kv'):
+        return args._dynamic_kv
+    allowed = (resolve(args.profile)=='qwen4-v4-mid' and
+               args.profile in ('qwen4-mid-12gb','qwen4-mid-1m','qwen4-v4-mid') and
+               args.kv_bits in (None,4) and not (args.prefix or args.vision or args.baseline))
+    if args.ctx_size=='auto' and not allowed:
+        fail('Авто 1M требует текстовый V4-Mid, KV4 и запуск без --prefix и --baseline')
+    args._dynamic_kv = allowed and args.ctx_size in (None,'auto')
+    if args._dynamic_kv:
+        args.ctx_size = AUTO_CONTEXT
+        args.kv_bits = 4
+    return args._dynamic_kv
+
+
+def check_dynamic_memory(n):
+    if n <= AUTO_STEP:
+        return
+    if os.name=='nt':
+        from hoshiro_windows import memory
+        _,free,commit=memory()
+        available=min(free,commit)
+    else:
+        stats=Path('/proc/meminfo').read_text()
+        available,free=(int(stats.split(k+':')[1].split()[0])//1024 for k in ('MemAvailable','MemFree'))
+    pages=(n+AUTO_STEP-1)//AUTO_STEP
+    # Это предварительная проверка только фактического ввода. Ядро повторно
+    # проверяет свободную память при каждом росте и переходе на RAM.
+    extra=pages*12+(110*pages if n>GPU_CONTEXT else 0)
+    if min(available-8576,free-2432)<extra:
+        fail(f'Недостаточно RAM для {n} токенов. Освободите память или сократите запрос.')
+
+
 class Profile:
     def __init__(self, args, *, registered=None, runtime=None):
         self.key = args.profile
+        self.dynamic_kv = context_policy(args)
         self.model = configure(args, args.depth != 0)
         if args.sparse and (self.model.startswith('qwen4-') or args.fanout!=1 or args.split_kv!=2):
             fail('Для --sparse нужны Glimmer, Inkling или Qwen3.8, один запрос и --split-kv 2')
@@ -95,6 +144,8 @@ class Profile:
         if self.mid:
             self.argv.extend(['--second', str(self.weights['model_2']), '--context',str(self.context),
                               '--reserve',str(min(96,self.context-1))])
+            if self.dynamic_kv:
+                self.argv.append('--dynamic-kv')
             if args.kv_bits is not None:
                 self.argv.extend(['--kv-bits',str(args.kv_bits)])
             if args.draft_mma is not None:
@@ -183,7 +234,8 @@ def options(p, *, installed=False):
     p.add_argument('--baseline', action='store_true',help='Базовые ядра без профиля ускорений')
     fast_option(p)
     p.add_argument('--layer-slots',help='Карта размеров кеша V4 по слоям через запятую')
-    p.add_argument('--ctx-size', type=int)
+    p.add_argument('--ctx-size',type=context_size,metavar='N|auto',
+                   help='Число токенов для фиксированного окна. Текстовый V4-Mid по умолчанию использует auto до 1M.')
     p.add_argument('--effort', choices=['off','low','medium','high','xhigh'], default='low')
     p.add_argument('--temperature', type=float, default=1.0)
     p.add_argument('--draft-mma',type=int,choices=[0,1,2],help='Проекции DFlash2 у Qwen4 V4')
@@ -288,6 +340,8 @@ class Session:
         visual = img.insert(p.family,ids) if img else None
         if not ids or len(ids)>=p.context:
             fail(f'Контекст {p.context}, на входе {len(ids)}')
+        if getattr(p,'dynamic_kv',False):
+            check_dynamic_memory(len(ids))
         requested = req.get('max_completion_tokens') or req.get('max_tokens') or p.context
         if type(requested) is not int or requested<1:
             fail('Недопустимый лимит ответа')
@@ -428,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
                                   f'Глубина DFlash2 — {p.depth}.' if p.depth else 'Черновик отключён.')
                 data=data.replace('>DFlash2<', f'>DFlash2 D{p.depth}<' if p.depth else '>D0<')
                 if name=='index.html':
+                    if p.dynamic_kv:
+                        data=data.replace(f'Контекст — {p.context} токенов вместе с историей.',
+                            'Авто 1М. Контекст растёт шагом 16К. До 64К кеш остаётся на GPU, если есть место. '
+                            'Далее он переходит в оперативную память. Доступная длина зависит от свободной RAM.')
                     ext=(f'<script src="/v4.js" defer data-vision="{int(p.vision)}" '
                          f'data-family="{p.family}" data-effort="{p.effort}" '
                          f'data-temp="{float(p.defaults["temperature"])}"></script>')
@@ -440,7 +498,9 @@ class Handler(BaseHTTPRequestHandler):
         if path=='/health':
             ready=s.p.poll() is None
             return self.reply(dict(status='ok' if ready else 'error',ready=ready,busy=s.lock.locked(),
-                                   model=p.name,context=p.context,device='CUDA · '+p.title),200 if ready else 503)
+                                   model=p.name,context=p.context,device='CUDA · '+p.title,
+                            context_mode='auto' if p.dynamic_kv else 'fixed',
+                            **(dict(context_step=AUTO_STEP,gpu_context_limit=GPU_CONTEXT) if p.dynamic_kv else {})),200 if ready else 503)
         if path=='/props':
             return self.reply(dict(model_path=p.name,chat_template=s.fmt.source,total_slots=1,
                                    default_generation_settings=dict(n_ctx=p.context,params=p.defaults)))

@@ -33,19 +33,19 @@ import sys
 import tempfile
 import zipfile
 
-VERSION = '0.5.0'
+VERSION = '0.5.1'
 ARCHIVE = 'HoshiroEngine-' + VERSION + '-windows-x86_64-rtx.zip'
 BASE = 'https://github.com/HoshiroAi/HoshiroEngine/releases/download/v' + VERSION + '/'
-SIZE = 444373244
-SHA256 = '551559e4f53e43bf83289a7aaed7ca2b4ca9b230f987c78ac6dda4ab023476f4'
+SIZE = 444390449
+SHA256 = '5e1924a0d0138efa564af23ef8e2ace1bcd533d1ea1052cd66924fda942de1fa'
 KEY = base64.b64decode('UlNBMQAMAAADAAAAgAEAAAAAAAAAAAAAAQABvWtXkUsiX/H8Y19yXY5huXpJ8BEqwReYLMy5ASTJpADp5rDGUpWkOHO9hzeEbISkUFhMhdjCZnfDFDUhjADyoubz7dwaPl02uGmKUEr80P439kSEql+aPItF0MRsEikIFzBJbm9jl7o4k5a+8mMOLtzGywJp2Zr4HBpk9XqiV5jRu0XuR2tSpkYjk5c6aM27+4/B7qpkSAzRCWfHz7BRj8eXtQLrKgqxol0k5C+4955bAnAX23YY97upXG/Z2vlQqDqnRUjKZ1YSPIlnixRk8MoHLxPSxwmMuvjzIMqZqzLhOJB/8H1PIXPGZ2lO5esOXUyvMxKCGjjOefDgqzLDoX5Vbv1cafwIvho2qW6axWkkopSxHZ1pvxhSToy+g2p8MUZ6vSdmLFxGxNJXKBLU/TmBZclLOeCTWyaBR0Sb/Ncxkz4IMT+KQMXFoHCkw1mQIVfPJXvVLxSsXQjj/pf/m70KDy6+bgbxNFUfum4tcNg7Fpj1ShJOIZELSvdpxFuJ',validate=True)
 FILES = set(['LICENSE', 'LICENSE-BINARY.txt', 'NOTICE', 'NOTICE-runtime', 'README.md', 'app.js', 'chat_timings.py', 'cublas64_13.dll', 'cublasLt64_13.dll', 'cudart64_13.dll', 'hoshiro-client.zip', 'hoshiro-family-cli.exe', 'hoshiro-mid-cli.exe', 'hoshiro-tokenizer.exe', 'hoshiro.py', 'hoshiro_api.py', 'hoshiro_windows.py', 'index.html', 'mid_transport.py', 'notes.md', 'sbom.json', 'style.css', 'v4.js'])
 DEVICES = {'NVIDIA GeForce RTX 3050': '8.6', 'NVIDIA GeForce RTX 3060': '8.6', 'NVIDIA GeForce RTX 3060 Ti': '8.6', 'NVIDIA GeForce RTX 3070': '8.6', 'NVIDIA GeForce RTX 3070 Ti': '8.6', 'NVIDIA GeForce RTX 3080': '8.6', 'NVIDIA GeForce RTX 3080 Ti': '8.6', 'NVIDIA GeForce RTX 3090': '8.6', 'NVIDIA GeForce RTX 3090 Ti': '8.6', 'NVIDIA GeForce RTX 4060': '8.9', 'NVIDIA GeForce RTX 4060 Ti': '8.9', 'NVIDIA GeForce RTX 4070': '8.9', 'NVIDIA GeForce RTX 4070 SUPER': '8.9', 'NVIDIA GeForce RTX 4070 Ti': '8.9', 'NVIDIA GeForce RTX 4070 Ti SUPER': '8.9', 'NVIDIA GeForce RTX 4080': '8.9', 'NVIDIA GeForce RTX 4080 SUPER': '8.9', 'NVIDIA GeForce RTX 4090': '8.9', 'NVIDIA GeForce RTX 4090 D': '8.9', 'NVIDIA GeForce RTX 5050': '12.0', 'NVIDIA GeForce RTX 5060': '12.0', 'NVIDIA GeForce RTX 5060 Ti': '12.0', 'NVIDIA GeForce RTX 5070': '12.0', 'NVIDIA GeForce RTX 5070 Ti': '12.0', 'NVIDIA GeForce RTX 5080': '12.0', 'NVIDIA GeForce RTX 5090': '12.0', 'NVIDIA GeForce RTX 5090 D': '12.0', 'NVIDIA GeForce RTX 5090 D V2': '12.0'}
 ROOT = Path(os.environ['LOCALAPPDATA']).resolve()/'HoshiroEngine'
 VERSIONS = ROOT/'versions'
 STATE = ROOT/'active.json'
-START = b'@echo off\r\nrem SPDX-License-Identifier: Apache-2.0\r\nsetlocal DisableDelayedExpansion\r\nset "NoDefaultCurrentDirectoryInExePath=1"\r\nset "HOSHIRO_PY=py.exe -3"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\nset "HOSHIRO_PY=python.exe"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\necho Install native Python 3.10+ for Windows x64 from https://www.python.org/downloads/windows/\r\nexit /b 1\r\n:run\r\n%HOSHIRO_PY% -I -B -X utf8 "%~dp0bootstrap.py" serve %*\r\nexit /b %errorlevel%\r\n'
-CLIENT = b'@echo off\r\nrem SPDX-License-Identifier: Apache-2.0\r\nsetlocal DisableDelayedExpansion\r\nset "NoDefaultCurrentDirectoryInExePath=1"\r\nset "HOSHIRO_PY=py.exe -3"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\nset "HOSHIRO_PY=python.exe"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\necho Install native Python 3.10+ for Windows x64 from https://www.python.org/downloads/windows/\r\nexit /b 1\r\n:run\r\n%HOSHIRO_PY% -I -B -X utf8 "%~dp0bootstrap.py" %*\r\nexit /b %errorlevel%\r\n'
+START = b'@echo off\r\nrem SPDX-License-Identifier: Apache-2.0\r\nsetlocal DisableDelayedExpansion\r\nset "NoDefaultCurrentDirectoryInExePath=1"\r\nif not exist "%~dp0runtime-3.14.11\\python.exe" goto system_python\r\n"%~dp0runtime-3.14.11\\python.exe" -I -B -X utf8 "%~dp0bootstrap.py" serve %*\r\nexit /b %errorlevel%\r\n:system_python\r\nset "HOSHIRO_PY=py.exe -3"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\nset "HOSHIRO_PY=python.exe"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\necho Install native Python 3.10+ for Windows x64 from https://www.python.org/downloads/windows/\r\nexit /b 1\r\n:run\r\n%HOSHIRO_PY% -I -B -X utf8 "%~dp0bootstrap.py" serve %*\r\nexit /b %errorlevel%\r\n'
+CLIENT = b'@echo off\r\nrem SPDX-License-Identifier: Apache-2.0\r\nsetlocal DisableDelayedExpansion\r\nset "NoDefaultCurrentDirectoryInExePath=1"\r\nif not exist "%~dp0runtime-3.14.11\\python.exe" goto system_python\r\n"%~dp0runtime-3.14.11\\python.exe" -I -B -X utf8 "%~dp0bootstrap.py" %*\r\nexit /b %errorlevel%\r\n:system_python\r\nset "HOSHIRO_PY=py.exe -3"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\nset "HOSHIRO_PY=python.exe"\r\n%HOSHIRO_PY% -I -B -c "import sys;sys.exit(not (sys.version_info[:2]>= (3,10) and sys.maxsize>2**32 and sys.platform==\'win32\'))" >nul 2>nul\r\nif not errorlevel 1 goto run\r\necho Install native Python 3.10+ for Windows x64 from https://www.python.org/downloads/windows/\r\nexit /b 1\r\n:run\r\n%HOSHIRO_PY% -I -B -X utf8 "%~dp0bootstrap.py" %*\r\nexit /b %errorlevel%\r\n'
 
 
 def require(ok, message):
@@ -182,7 +182,7 @@ def unpack(file,folder):
     return validate(folder,VERSION)
 
 
-def install(source):
+def install(source, *, prepare=None):
     p = argparse.ArgumentParser(prog='install.cmd')
     p.add_argument('--archive',type=Path,help='ZIP с файлом .sig рядом')
     p.add_argument('--check',action='store_true',help='Проверить Windows и видеокарту без установки')
@@ -232,6 +232,8 @@ def install(source):
             require(validate(dest,VERSION)==meta,'Версия уже занята другой сборкой')
         else:
             stage.rename(dest)
+        if prepare is not None:
+            prepare()
         previous = state().get('previous') if current==VERSION else current
         atomic(pin,fingerprint)
         atomic(ROOT/'bootstrap.py',source)

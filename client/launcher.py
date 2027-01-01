@@ -32,6 +32,9 @@ def memory(h,info,meta,profile):
     plan=dict(high_mib=12288+host,max_mib=14336+host,min_available_mib=16384+host,
               min_free_mib=8192+host,min_vram_free_mib=start,vram_limit_mib=limit,
               profile=profile.key,context=profile.context,depth=profile.depth)
+    if getattr(profile,'dynamic_kv',False):
+        plan.update(context_mode='auto',context_step=server.AUTO_STEP,
+                    gpu_context_limit=server.GPU_CONTEXT,kv_bits=4)
     h.check_ram(info,plan)
     return plan
 
@@ -115,6 +118,8 @@ def serve(h,profile,args,plan,argv):
     def stop(*_):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,stop)
+    if profile.dynamic_kv:
+        print('Авто 1М · шаг 16К · KV4 на GPU до 64К по запасу памяти, затем RAM',flush=True)
     print(f'{profile.title} · D{profile.depth} · контекст {profile.context}. Загрузка…',flush=True)
     start=time.monotonic()
     fmt=profile.format()
@@ -238,6 +243,8 @@ def main(h,meta,argv):
         print(json.dumps(plan,ensure_ascii=False,indent=2))
     else:
         print(f'{profile.title} · D{profile.depth} · {profile.context} токенов')
+        if profile.dynamic_kv:
+            print('Авто 1М · шаг 16К · KV4 на GPU до 64К по запасу памяти, затем RAM')
         print(f'Лимит процесса {plan["max_mib"]} МиБ RAM, {plan["vram_limit_mib"]} МиБ VRAM.')
         print('Размер кеша будет рассчитан ядром после открытия весов.')
         if args.cmd=='doctor':

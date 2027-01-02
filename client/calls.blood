@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Возвращаем описание вызова клиенту. На сервере инструменты не исполняются.
+fn properties(tools: std.json.Value, name: str) -> std.json.Value {
+    if tools.is_array() {
+        for i in 0..tools.len() {
+            let item = tools.at(i) ?? { continue }
+            let detail = item.get("function") ?? item.clone()
+            if field(detail, "name").as_str() == .Some(name.clone()) {
+                return field(field(detail, "parameters"), "properties")
+            }
+        }
+    }
+    std.json.Value.Null
+}
+
+fn unescape_html(s: str) -> str {
+    s.replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
+        .replace("&#x27;", "'").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
+}
+
+struct Tag { name: str, data: str, next: u64 }
+
+fn tag(source: str, start: u64, open: str, mid: str, close: str) -> Tag fails { Rejected } {
+    let a = source.find_from(open, start) ?? { fail reject("Нет открывающего тега") }
+    let b = a + open.len()
+    let c = source.find_from(mid, b) ?? { fail reject("Не задано имя") }
+    let name = source[b..c].clone()
+    if name.is_empty() || name.contains("\n") { fail reject("Недопустимое имя") }
+    let d = c + mid.len()
+    let e = source.find_from(close, d) ?? { fail reject("Нет закрывающего тега") }
+    Tag { name, data: source[d..e].clone(), next: e + close.len() }
+}
+
+fn arguments_from_tags(body: str, props: std.json.Value, xml: bool) -> std.json.Value fails { Rejected } {
+    let open = if xml { "<atem:parameter name=\"" } else { "<parameter=" }
+    let mid = if xml { "\">" } else { ">" }
+    let close = if xml { "</atem:parameter>" } else { "</parameter>" }
+    let args: Vec<str> = []
+    let pos: u64 = 0
+    loop {
+        if pos >= body.len() { break }
+        let t = tag(body, pos, open, mid, close) ?? { break }
+        pos = t.next
+        let name = if xml { t.name.clone() } else { t.name.trim() }
+        let value = t.data.clone()
+        if xml { value = unescape_html(value) }
+        else {
+            if value.starts_with("\n") { value = value[1..value.len()].clone() }
+            if value.ends_with("\n") { value = value[0..value.len()-1].clone() }
+        }
+        let kind = field(field(props, name), "type").as_str() ?? ""
+        let item = if kind == "string" { quote(value) }
+            else { (std.json.Value.parse(value) ?? std.json.Value.Str(value.clone())).encode() }
+        args.push("${quote(name)}:$item")
+    }
+    object("{${std.text.join(args, ",")}}")?
+}
+
+fn json_call(raw: str, arg_key: str) -> Call fails { Rejected } {
+    let obj = object(raw)?
+    let name = field(obj, "name").as_str() ?? { fail reject("Не задано имя вызова") }
+    let args = obj.get(arg_key) ?? { fail reject("Нет аргументов") }
+    Call { id: "", name, arguments: args }
+}
+
+fn parse_call(mut a: Answer, raw: str) {
+    let xml = a.family == "glimmer"
+    let ink = a.family == "inkling"
+    let before = a.calls.len()
+    if !ink {
+        let open = if xml { "<atem:invoke name=\"" } else { "<function=" }
+        let mid = if xml { "\">" } else { ">" }
+        let close = if xml { "</atem:invoke>" } else { "</function>" }
+        let pos: u64 = 0
+        loop {
+            if pos >= raw.len() { break }
+            let t = tag(raw, pos, open, mid, close) ?? { break }
+            pos = t.next
+            let name = t.name.trim()
+            let args = arguments_from_tags(t.data, properties(a.tools, name), xml) ?? { break }
+            a.calls.push(Call { id: "", name, arguments: args })
+            if !xml { break }
+        }
+    }
+    if before != a.calls.len() { return }
+    if xml { a.content.push(raw)
+        return }
+    let call = json_call(raw, if ink { "args" } else { "arguments" }) ?? {
+        a.content.push(if ink { raw.clone() } else { "<tool_call>$raw</tool_call>" })
+        return
+    }
+    a.calls.push(call)
+}

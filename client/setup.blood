@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn segment(s: str) -> bool {
+    if s == "" || s == "." || s == ".." { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 48 && c <= 57 ||
+            c == 45 || c == 46 || c == 95) { return false }
+    }
+    true
+}
+
+// Разрешены только закреплённые версии из встроенного каталога.
+// В командной строке и в сетевых запросах сервера нет параметра URL.
+fn pinned_model(url: str, name: str) -> bool {
+    let path = std.text.strip_prefix(url, "https://huggingface.co/YourHighnessLA/") ?? { return false }
+    let parts = path.split("/")
+    parts.len() == 4 && segment(parts[0]) && parts[1] == "resolve" &&
+        parts[2].len() == 40 && std.enc.is_lower_hex(parts[2]) &&
+        parts[3] == name && segment(name) && name.ends_with(".gguf")
+}
+
+fn download_weight(o: Options, name: str, item: std.json.Value) -> str needs { Native, std.sys.Fs, std.sys.Stdio } fails { Rejected } {
+    let url = word(item, "url", "")?
+    let size = field(item, "bytes").as_u64() ?? { fail reject("Нет размера GGUF") }
+    let digest = std.enc.hex_decode_vec(word(item, "sha256", "")?) ?? { fail reject("Нет контрольной суммы GGUF") }
+    if digest.len() != 32 || !pinned_model(url, name) { fail reject("Нет закреплённой версии GGUF") }
+    std.sys.Fs.make_dir_all(o.store) ?? { fail reject("Нельзя создать каталог весов") }
+    let path = "${absolute(o.store)?}/$name"
+    std.sys.Stdio.eprintln("Загрузка и проверка · ${size / 1048576} МиБ")
+    match Native.fetch(path, url, size, digest) {
+        0 => path,
+        2 => fail reject("Файл назначения уже существует. Проверьте его через import"),
+        3 => fail reject("Не удаётся открыть файл .part или загрузка уже выполняется"),
+        4 => fail reject("Недостаточно места для загрузки с резервом 12 ГиБ"),
+        5 => fail reject("Загрузка прервана. Нужны системный curl и доступ по HTTPS. Повторите команду для продолжения"),
+        6 => fail reject("Не совпали размер или SHA-256 скачанного .part. Проверьте его перед повторной загрузкой"),
+        _ => fail reject("Не удалось сохранить проверенную часть модели"),
+    }
+}
+
+fn input_line() -> str needs { std.sys.Stdio } fails { Rejected } {
+    let data = std.bytes.Bytes.with_capacity(128)
+    loop {
+        if data.len() > 4096 { fail reject("Слишком длинная строка ввода") }
+        let count = std.sys.Stdio.read_in_max(mut data, 1) ?? { fail reject("Ошибка чтения ответа") }
+        if count == 0 && data.len() == 0 { return "0" }
+        if count == 0 || data.view_of()[data.len()-1] == 10 { break }
+    }
+    let text = data.to_str() ?? { fail reject("Нужен ответ в UTF-8") }
+    text.trim()
+}
+
+// Один и тот же мастер для обеих систем. Проверка каждого выбранного
+// файла завершается до изменения профиля, включая отдельный проектор.
+fn wizard(mut o: Options) -> bool needs { std.sys.Stdio } fails { Rejected } {
+    let ids = ["qwen4-v4-mid","glimmer-v3-low","inkling-2-mini","qwen38-low",
+        "qwen4-v4-low","qwen4-v4-high","glimmer-v3-mid","glimmer-v3-high","qwen38-mid"]
+    let cat = object(catalog_text())?
+    std.sys.Stdio.eprintln("HoshiroEngine · выберите модель")
+    for i in 0..ids.len() {
+        let model = identify(cat, ids[i])?
+        std.sys.Stdio.eprintln("${i+1} — ${model.title}")
+    }
+    loop {
+        std.sys.Stdio.eprintln("Введите номер от 1 до 9. Enter — Qwen4 V4-Mid. 0 — выход")
+        let answer = input_line()?
+        if answer == "0" { return false }
+        let choice = if answer.is_empty() { 1 } else { decimal(answer) ?? 0 }
+        if choice >= 1 && choice <= ids.len().to_i64() {
+            o.profile = ids[choice.to_u64()-1].clone()
+            break
+        }
+    }
+    loop {
+        std.sys.Stdio.eprintln("1 или Enter — текст\n2 — текст и изображения с отдельным проектором\n0 — выход")
+        let mode = input_line()?
+        if mode == "0" { return false }
+        if mode == "" || mode == "1" || mode == "2" {
+            o.vision_set = true
+            o.vision = mode == "2"
+            return true
+        }
+    }
+}
+
+struct SourceChoice { paths: Vec<str>, fetch: bool, strict: bool, cancelled: bool = false }
+
+fn choose_source(o: Options, title: str, size: u64) -> SourceChoice needs { std.sys.Stdio } fails { Rejected } {
+    let choice = SourceChoice { paths: o.sources.clone(), fetch: o.command == "pull" || o.download,
+        strict: o.command == "import" || (o.command == "prepare" && !o.sources.is_empty() && !o.download) }
+    if o.command != "setup" { return choice }
+    std.sys.Stdio.eprintln("\n$title · ${size / 1048576} МиБ")
+    loop {
+        std.sys.Stdio.eprintln("Enter — проверить имеющиеся файлы\n1 — скачать недостающее\n2 — указать путь\n0 — выйти без регистрации")
+        let answer = input_line()?
+        if answer == "0" { choice.cancelled = true
+            return choice }
+        if answer == "1" { choice.fetch = true
+            return choice }
+        if answer == "" { return choice }
+        if answer == "2" {
+            std.sys.Stdio.eprintln("Введите полный путь к каталогу или файлу GGUF")
+            let path = input_line()?
+            if path == "0" { choice.cancelled = true
+                return choice }
+            if path.len() > 1 && ((path.starts_with("\"") && path.ends_with("\"")) ||
+                (path.starts_with("'") && path.ends_with("'"))) { path = path[1..path.len()-1].clone() }
+            if rooted(path) {
+                choice.paths = [path]
+                choice.strict = true
+                return choice
+            }
+            std.sys.Stdio.eprintln("Нужен абсолютный путь")
+        }
+    }
+}
+
+fn existing_weight(o: Options, pick: SourceChoice, reg: std.json.Value, name: str, size: u64, hash: str)
+    -> str needs { Native, std.sys.Fs } fails { Rejected } {
+    let explicit = locate_file(pick.paths, name, size)?
+    if !explicit.is_empty() || pick.strict { return explicit }
+    let previous = word(field(reg, "files"), hash, "")?
+    if !previous.is_empty() && (std.sys.Fs.exists(previous) ?? false) { return absolute(previous)? }
+    if std.sys.Fs.exists(o.store) ?? false { return locate_file([o.store.clone()], name, size)? }
+    ""
+}
+
+// Общие части, например один драфтер для разных квантований,
+// остаются в реестре. Никаких операций удаления GGUF здесь нет.
+fn remaining_registry(reg: std.json.Value, cat: std.json.Value, model: str) -> str fails { Rejected } {
+    let shared: Vec<str> = []
+    let local: Vec<str> = []
+    let models = field(cat, "models")
+    if models is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values.get(i) is .Object { values: files, .. } {
+                for j in 0..files.len() {
+                    let name = files.get(j).as_str() ?? { fail reject("Неверная запись каталога") }
+                    let sha = word(field(field(cat, "files"), name), "sha256", "")?
+                    if keys.get(i) == model { local.push(sha) } else { shared.push(sha) }
+                }
+            }
+        }
+    }
+    let entries: Vec<str> = []
+    let out: Vec<str> = []
+    if field(reg, "files") is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let hash = keys.get(i)
+            if !local.contains(hash) || shared.contains(hash) {
+                entries.push("${quote(hash)}:${values.get(i).encode()}")
+            }
+        }
+    }
+    if reg is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k != "files" { out.push("${quote(k)}:${values.get(i).encode()}") }
+        }
+    }
+    out.push("\"files\":{${std.text.join(entries, ",")}}")
+    "{${std.text.join(out, ",")}}\n"
+}
+
+fn unregister(o: Options, cat: std.json.Value) -> str needs { Native, std.sys.Fs } fails { Rejected } {
+    let model = identify(cat, o.profile)?
+    Native.private_files()
+    if !(std.sys.Fs.exists(o.store) ?? false) { fail reject("Нет каталога регистрации") }
+    let held = std.sys.Fs.try_lock_path("${o.store}/.profiles-v4.lock") ?? { fail reject("Не удалось заблокировать реестр") }
+    let .Some(lock) = held else { fail reject("Реестр уже обновляется") }
+    defer lock.release()
+    let registry = read_registry(o.store)?
+    let data = remaining_registry(registry, cat, model.id)?
+    std.sys.Fs.write("${o.store}/profiles-v4.json", std.bytes.of_str(data)) ?? { fail reject("Не удалось обновить реестр весов") }
+    "{\"profile\":${quote(o.profile)},\"removed_registration\":true,\"deleted_files\":0}\n"
+}
+
+test "Подключение весов требует закреплённой ревизии из каталога" {
+    let cat = object(catalog_text())?
+    if field(cat, "files") is .Object { keys, values } {
+        assert keys.len() == 21
+        for i in 0..keys.len() { assert pinned_model(word(values.get(i), "url", "")?, keys.get(i)) }
+    } else { assert false }
+    assert !pinned_model("https://huggingface.co/YourHighnessLA/a/resolve/main/m.gguf", "m.gguf")
+    assert !segment("..") && !segment("a/b") && !segment("-a b")
+}

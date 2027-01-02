@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Внешняя граница совпадает с полями machine() клиента. Память в МиБ.
+@derive(std.Json)
+struct Gpu {
+    name: str, cc: str, driver: str, total: i64, free: i64,
+}
+
+@derive(std.Json)
+struct Machine {
+    os: str, cpu: str, libc: Vec<str> = [], windows_build: i64 = 0,
+    total_ram: i64, ram: i64, free_ram: i64, gpu: Vec<Gpu>,
+}
+
+@derive(std.Json)
+struct Request {
+    machine: Machine,
+    profile: str = "qwen4-mid-12gb",
+    ctx_size: str = "",
+    @std.Json(omit_empty) depth: Option<i64> = .None,
+    legacy_050: bool = false,
+}
+
+@derive(std.Json)
+struct Plan {
+    high_mib: i64, max_mib: i64, min_available_mib: i64, min_free_mib: i64,
+    min_vram_free_mib: i64, vram_limit_mib: i64, profile: str, context: i64, depth: i64,
+    @std.Json(omit_empty) context_mode: str = "",
+    @std.Json(omit_empty) context_step: Option<i64> = .None,
+    @std.Json(omit_empty) gpu_context_limit: Option<i64> = .None,
+    @std.Json(omit_empty) kv_bits: Option<i64> = .None,
+}
+
+@derive(std.Json)
+struct Rejected { error: str }
+
+fn reject(message: str) -> Rejected {
+    Rejected { error: message.clone() }
+}
+
+fn decimal(s: str) -> i64 fails { Rejected } {
+    if s.is_empty() { fail reject("Ожидалось целое число") }
+    for i in 0..s.len() {
+        if s.byte(i) < 48 || s.byte(i) > 57 { fail reject("Ожидалось целое число") }
+    }
+    std.num.parse_i64(s) ?? { fail reject("Слишком большое число") }
+}
+
+// В Python (620, 85) меньше (620, 85, 2). Отсутствующая часть меньше нуля.
+fn at_least(s: str, major: i64, minor: i64, patch: i64) -> bool fails { Rejected } {
+    let v = s.split(".")
+    if v.len() != 2 && v.len() != 3 { fail reject("Некорректная версия") }
+    let a = decimal(v[0]) ?? { fail reject("Некорректная версия") }
+    let b = decimal(v[1]) ?? { fail reject("Некорректная версия") }
+    let c = if v.len() == 3 { decimal(v[2]) ?? { fail reject("Некорректная версия") } } else { -1 }
+    a > major || (a == major && (b > minor || (b == minor && c >= patch)))
+}
+
+struct Card { cc: str, gb: i64, alt: i64 = 0 }
+
+fn card(name: str) -> Card fails { Rejected } {
+    match name {
+        "NVIDIA GeForce RTX 3050" => Card { cc: "8.6", gb: 6, alt: 8 },
+        "NVIDIA GeForce RTX 3060" => Card { cc: "8.6", gb: 8, alt: 12 },
+        "NVIDIA GeForce RTX 3060 Ti" | "NVIDIA GeForce RTX 3070" |
+        "NVIDIA GeForce RTX 3070 Ti" => Card { cc: "8.6", gb: 8 },
+        "NVIDIA GeForce RTX 3080" => Card { cc: "8.6", gb: 10, alt: 12 },
+        "NVIDIA GeForce RTX 3080 Ti" => Card { cc: "8.6", gb: 12 },
+        "NVIDIA GeForce RTX 3090" | "NVIDIA GeForce RTX 3090 Ti" => Card { cc: "8.6", gb: 24 },
+        "NVIDIA GeForce RTX 4060" => Card { cc: "8.9", gb: 8 },
+        "NVIDIA GeForce RTX 4060 Ti" => Card { cc: "8.9", gb: 8, alt: 16 },
+        "NVIDIA GeForce RTX 4070" | "NVIDIA GeForce RTX 4070 SUPER" |
+        "NVIDIA GeForce RTX 4070 Ti" => Card { cc: "8.9", gb: 12 },
+        "NVIDIA GeForce RTX 4070 Ti SUPER" | "NVIDIA GeForce RTX 4080" |
+        "NVIDIA GeForce RTX 4080 SUPER" => Card { cc: "8.9", gb: 16 },
+        "NVIDIA GeForce RTX 4090" | "NVIDIA GeForce RTX 4090 D" => Card { cc: "8.9", gb: 24 },
+        "NVIDIA GeForce RTX 5050" | "NVIDIA GeForce RTX 5060" => Card { cc: "12.0", gb: 8 },
+        "NVIDIA GeForce RTX 5060 Ti" => Card { cc: "12.0", gb: 8, alt: 16 },
+        "NVIDIA GeForce RTX 5070" => Card { cc: "12.0", gb: 12 },
+        "NVIDIA GeForce RTX 5070 Ti" | "NVIDIA GeForce RTX 5080" => Card { cc: "12.0", gb: 16 },
+        "NVIDIA GeForce RTX 5090" | "NVIDIA GeForce RTX 5090 D" => Card { cc: "12.0", gb: 32 },
+        "NVIDIA GeForce RTX 5090 D V2" => Card { cc: "12.0", gb: 24 },
+        _ => fail reject("Нет CUDA-ядер для этой видеокарты"),
+    }
+}
+
+fn valid_size(total: i64, gb: i64) -> bool {
+    gb > 0 && total >= gb * 1024 - 256 && total <= gb * 1024
+}
+
+fn check_ram(available: i64, free: i64, required: i64, minimum: i64) fails { Rejected } {
+    if available < required {
+        fail reject("Не хватает ${required - available} МиБ доступной RAM. Требуется $required МиБ")
+    }
+    if free < minimum {
+        fail reject("Не хватает ${minimum - free} МиБ свободной RAM. Требуется $minimum МиБ")
+    }
+}
+
+// Эквивалент install_profile для mid-rtx-v1. В этой проверке важна полная
+// ёмкость. Число слотов используется только для оценки минимальной RAM.
+fn capacity(m: Machine, extra: i64) -> i64 fails { Rejected } {
+    if (m.os != "linux" && m.os != "win32") || m.cpu != "x86_64" {
+        fail reject("Нет сборки для этой платформы")
+    }
+    if m.os == "win32" {
+        if m.windows_build < 19045 { fail reject("Нужна Windows 10 22H2 или Windows 11 x64") }
+    } else {
+        if m.libc.len() != 2 || m.libc[0] != "glibc" || !at_least(m.libc[1], 2, 38, -1)? {
+            fail reject("Требуется более новая glibc")
+        }
+    }
+    if m.gpu.len() != 1 { fail reject("Требуется одна совместимая NVIDIA") }
+    let g = m.gpu[0]
+    let c = card(g.name)?
+    if g.cc != "8.6" && g.cc != "8.9" && g.cc != "12.0" {
+        fail reject("Нет CUDA-ядер для этой видеокарты")
+    }
+    let driver_ok = if m.os == "linux" { at_least(g.driver, 620, 85, 2)? } else { at_least(g.driver, 620, 0, -1)? }
+    if !driver_ok { fail reject("Проверьте версию NVIDIA Driver") }
+    if g.cc != c.cc { fail reject("Нужна поддерживаемая настольная GeForce RTX 30, 40 или 50") }
+    if g.free < 0 || g.free > g.total { fail reject("Противоречивые показания VRAM") }
+    if !valid_size(g.total, c.gb) && !valid_size(g.total, c.alt) {
+        fail reject("Неизвестный объём VRAM для этой карты")
+    }
+    // MemAvailable иногда меньше MemFree. Проверяем каждое поле отдельно.
+    if m.ram < 0 || m.ram > m.total_ram || m.free_ram < 0 || m.free_ram > m.total_ram {
+        fail reject("Противоречивые показания RAM")
+    }
+    let budget = g.total - 1280 - extra
+    let slots = std.num.min(256, (budget - 3123) * 2 / 83)
+    if slots < 32 { fail reject("Недостаточно VRAM даже для минимального кеша из 32 слотов") }
+    let pinned = (83 * (256 - slots) + 1) / 2
+    let maximum = std.num.max(2048, ((1357 + pinned + 127) / 128) * 128)
+    check_ram(m.total_ram, m.total_ram, maximum + 8192, maximum + 3584)?
+    slots
+}

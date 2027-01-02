@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Только текстовые профили без дополнительных флагов сервера.
+@derive(Copy)
+struct Profile { context: i64, depth: i64, dynamic: bool }
+
+fn profile_for(r: Request) -> Profile fails { Rejected } {
+    let name = r.profile
+    let mid_auto = name == "qwen4-mid-12gb" || name == "qwen4-mid-1m" || name == "qwen4-v4-mid"
+    let cap: i64 = match name {
+        "qwen4-mid-12gb" => if r.legacy_050 { 524288 } else { 1048576 },
+        "qwen4-mid-1m" | "qwen4-v4-mid" | "qwen4-1m" | "qwen4-v4-low" |
+        "qwen4-high-1m" | "qwen4-v4-high" | "qwen4-reduced-12gb" |
+        "inkling-1m" | "inkling-2-mini" => 1048576,
+        "glimmer-high" | "glimmer-low" | "glimmer-mid" | "glimmer-v3-high" |
+        "glimmer-v3-low" | "glimmer-v3-mid" | "inkling-512k" | "qwen4-512k" |
+        "qwen4-8gb" | "qwen4-high-16gb" | "qwen4-high-512k" | "qwen4-mid-512k" => 524288,
+        "qwen38-low" | "qwen38-mid" => 262144,
+        _ => fail reject("Неизвестный профиль"),
+    }
+    let mid = name.starts_with("qwen4-")
+    let max_depth: i64 = if mid { 3 } else { 7 }
+    let depth = r.depth ?? max_depth
+    if depth < 0 || depth > max_depth { fail reject("Глубина DFlash2 не поддерживается") }
+    let allowed = mid_auto && !r.legacy_050
+    if r.ctx_size == "auto" && !allowed {
+        fail reject("Авто 1M требует текстовый V4-Mid, KV4 и запуск без --prefix и --baseline")
+    }
+    let dynamic = allowed && (r.ctx_size == "" || r.ctx_size == "auto")
+    let context = if dynamic { 1048576 }
+        else if r.ctx_size != "" { decimal(r.ctx_size)? }
+        else if mid { 4096 } else { 2048 }
+    if context < 32 || context > cap { fail reject("Размер контекста выходит за границы текущего ядра") }
+    Profile { context, depth, dynamic }
+}
+
+// Пределы процесса из client.launcher.memory. Раскладку весов выбирает ядро.
+fn plan(r: Request) -> Plan fails { Rejected } {
+    let p = profile_for(r)?
+    let m = r.machine
+    let extra: i64 = if m.os == "win32" { 512 } else { 0 }
+    let _ = capacity(m, extra)?
+    let g = m.gpu[0]
+    let start = std.num.max(5120, std.num.min(11600, g.total - 688))
+    let limit = std.num.min(g.total - 704, g.free - 256) - extra
+    if g.free < start || limit < 4096 {
+        fail reject("Недостаточно VRAM. Доступно ${g.free} МиБ, для старта нужно $start МиБ.")
+    }
+    let host = std.num.max(0, 12288 - g.total)
+    check_ram(m.ram, m.free_ram, 16384 + host, 8192 + host)?
+    let result = Plan {
+        high_mib: 12288 + host, max_mib: 14336 + host,
+        min_available_mib: 16384 + host, min_free_mib: 8192 + host,
+        min_vram_free_mib: start, vram_limit_mib: limit,
+        profile: r.profile.clone(), context: p.context, depth: p.depth,
+    }
+    if p.dynamic {
+        result.context_mode = "auto"
+        result.context_step = .Some(16384)
+        result.gpu_context_limit = .Some(65536)
+        result.kv_bits = .Some(4)
+    }
+    result
+}

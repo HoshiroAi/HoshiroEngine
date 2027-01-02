@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Карты 0.5.1 — предпочтения. После роста KV ядро пересчитывает фактический бюджет.
+fn slot_hint(id: str) -> str {
+    match id {
+        "qwen4-v4-mid" => "prefer:256,256,256,256,256,256,80,88,112,104,72,104,256,256,256,64,80,88,256,56,56,88,256,96,56,88,256,80,96,256,104,72,80,104,88,256,256,256,256,256",
+        "qwen4-v4-high" => "prefer:256,256,256,256,256,256,40,56,256,56,40,48,256,256,256,40,40,56,256,32,40,56,256,256,32,56,256,48,56,56,56,40,32,48,56,256,40,56,256,256",
+        _ => "",
+    }
+}
+
+fn option(mut argv: Vec<str>, key: str, value: str) {
+    argv.push("--$key")
+    argv.push(value.clone())
+}
+
+fn mid_args(mut args: Vec<str>, m: Model, o: Options, p: Profile) {
+    option(mut args, "second", m.second)
+    option(mut args, "context", "${p.context}")
+    option(mut args, "reserve", "${std.num.min(96, p.context - 1)}")
+    if p.dynamic { args.push("--dynamic-kv") }
+    if p.dynamic || o.kv != 0 {
+        option(mut args, "kv-bits", if p.dynamic { "4" } else { "${o.kv}" })
+    }
+    if !o.baseline {
+        if p.depth > 0 { option(mut args, "draft-mma", "2") }
+        if m.id == "qwen4-v4-low" { option(mut args, "quant-mma", "5") }
+        option(mut args, "prefill-panel", "1024")
+        option(mut args, "moe-unroll", "8")
+        option(mut args, "stage-misses", "5")
+        option(mut args, "routed-pack", "4")
+        option(mut args, "router-panel", "1")
+        option(mut args, "walk", "3")
+    }
+    let slots = o.layer_slots.clone()
+    if slots == "" && !o.baseline && o.slots == 0 { slots = slot_hint(m.id) }
+    if slots != "" { option(mut args, "layer-slots", slots) }
+    if !o.baseline {
+        option(mut args, "cache-bands", if m.id == "qwen4-v4-low" { "1" } else { "2" })
+        option(mut args, "qsa-mode", if m.id == "qwen4-v4-mid" && p.context > 8192 { "7" } else { "5" })
+        option(mut args, "bf-panel", "1")
+        option(mut args, "hc-mma", "3")
+    }
+    if o.prefix { args.push("--prefix") }
+}
+
+struct Layout {
+    chunk: i64 = 32, walk: i64 = 0, graph: i64 = 0, grouped: i64 = 0, prefetch: i64 = 0,
+    split: i64 = 0, branches: i64 = 1, rows: i64 = 8, tree: str = "", selector: str = "",
+}
+
+fn layout(m: Model, o: Options, p: Profile) -> Layout {
+    if o.baseline { return Layout { split: if o.sparse > 0 { 2 } else { 0 } } }
+    let t = match m.id {
+        "glimmer-v3-low" => Layout { chunk: 64, walk: 7, graph: 2, split: 4, branches: 3, tree: "1.0", selector: "0.75" },
+        "glimmer-v3-mid" | "glimmer-v3-high" => Layout {
+            chunk: 64, walk: 5, prefetch: 3, split: 2, branches: 6, rows: 16, tree: "1.0", selector: "0.75",
+        },
+        "inkling-2-mini" => Layout {
+            chunk: 256, walk: 2, graph: 2, grouped: 10, split: 3, branches: 2, tree: "0.35", selector: "0.5",
+        },
+        "qwen38-low" => Layout { chunk: 64, walk: 11, graph: 2, split: 4, branches: 2, tree: "1.0", selector: "0.5" },
+        _ => Layout { walk: 6, prefetch: 3, split: 4, branches: 4, rows: 16, tree: "1.0", selector: "0.75" },
+    }
+    if o.fast {
+        t.split = 7
+        if m.family != "inkling" {
+            t.walk = 10
+            t.chunk = if p.context > 4096 || o.fanout > 1 || o.vision { 256 } else { 1024 }
+        }
+    }
+    if p.context > 8192 && (m.id == "inkling-2-mini" || m.id == "qwen38-low") { t.chunk = 32 }
+    if o.sparse > 0 { t.split = 2 }
+    // С проектором ядро 0.5.1 использует линейный DFlash2 и обычный запуск.
+    if o.vision || o.fanout > 1 { t.graph = 0 }
+    if o.vision || p.depth == 0 || (o.fanout > 1 && m.id != "glimmer-v3-low") {
+        t.branches = 1
+        t.rows = 8
+        t.tree = ""
+        t.selector = ""
+    }
+    t
+}
+
+fn family_args(mut args: Vec<str>, m: Model, o: Options, p: Profile) {
+    let t = layout(m, o, p)
+    let bits = if o.kv > 0 { o.kv } else if p.context > 32768 { 4 } else if p.context > 8192 { 8 } else { 16 }
+    option(mut args, "ctx-size", "${p.context}")
+    option(mut args, "chunk", "${t.chunk}")
+    option(mut args, "quant-mma", "2")
+    option(mut args, "accum", if o.baseline { "0" } else { "3" })
+    option(mut args, "grouped", "${t.grouped}")
+    option(mut args, "kv-bits", "$bits")
+    option(mut args, "prefetch", "${t.prefetch}")
+    option(mut args, "graph", "${t.graph}")
+    option(mut args, "split-kv", "${t.split}")
+    option(mut args, "split-k", if o.baseline { "1" } else { "2" })
+    option(mut args, "walk", "${t.walk}")
+    option(mut args, "packed-quant", if o.baseline { "0" } else { "3" })
+    option(mut args, "branches", "${t.branches}")
+    option(mut args, "tree-rows", "${t.rows}")
+    if o.sparse > 0 { option(mut args, "sparse", "${o.sparse}") }
+    if t.tree != "" { option(mut args, "tree-scale", t.tree) }
+    if t.selector != "" { option(mut args, "selector-scale", t.selector) }
+    if o.fanout > 1 {
+        option(mut args, "fanout", "${o.fanout}")
+        option(mut args, "fanout-tail", "${o.tail}")
+    }
+}
+
+fn engine_args(m: Model, o: Options, p: Profile, vram: i64) -> Vec<str> fails { Rejected } {
+    let binary = if m.family == "qwen4" { "hoshiro-mid-cli" } else { "hoshiro-family-cli" }
+    let args: Vec<str> = [binary, "--model", m.weights.clone(), "--encode-input"]
+    if m.family == "qwen4" { mid_args(mut args, m, o, p) }
+    else { family_args(mut args, m, o, p) }
+    if p.depth > 0 { option(mut args, "dflash", m.draft) }
+    if o.vision { option(mut args, "mmproj", m.projector) }
+    if !m.head.is_empty() { option(mut args, "draft-head", m.head) }
+    if o.slots != 0 { option(mut args, "slots", "${o.slots}") }
+    for tune in o.tune { option(mut args, "tune", tune) }
+    let reserve: i64 = if m.id == "qwen38-mid" && p.context > 1024 { 768 }
+        else if std.os.target() is .Windows { 512 } else { 0 }
+    if reserve > 0 {
+        if vram <= reserve { fail reject("Не хватает VRAM") }
+        option(mut args, "vram-mib", "${vram - reserve}")
+    }
+    args
+}

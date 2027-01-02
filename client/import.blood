@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Registered { digest: str, path: str }
+
+fn locate_file(sources: Vec<str>, name: str, size: u64) -> str needs { Native, std.sys.Fs } fails { Rejected } {
+    let paths: Vec<str> = []
+    for source in sources {
+        let path = absolute(source)?
+        let info = std.sys.Fs.stat(path) ?? { fail reject("Не удалось открыть источник") }
+        if info.kind is .File {
+            if info.len == size && !paths.contains(path) { paths.push(path.clone()) }
+            continue
+        }
+        if !(info.kind is .Dir) { fail reject("Укажите обычный файл GGUF или каталог") }
+        let entries = std.sys.Fs.list(path) ?? { fail reject("Недоступен каталог весов") }
+        for item in entries {
+            if !std.text.ascii_lower_str(item.name).ends_with(".gguf") { continue }
+            let candidate = "$path/${item.name}"
+            // Fs.stat в Blood 0.0.30 возвращает метаданные самой ссылки.
+            // Проверяем конечный GGUF, в реестр тоже пишем канонический путь.
+            let file = absolute(candidate) ?? { continue }
+            let st = std.sys.Fs.stat(file) ?? { continue }
+            if !(st.kind is .File) || st.len != size { continue }
+            if item.name == name { return file }
+            if !paths.contains(file) { paths.push(file) }
+        }
+    }
+    if paths.len() > 1 { fail reject("Несколько GGUF одинакового размера. Укажите точные пути к файлам") }
+    if paths.is_empty() { return "" }
+    paths[0].clone()
+}
+
+// Обновляем только профиль и проверенные записи. Сохраняем незнакомые
+// поля реестра, в том числе настройки других версий клиента.
+fn merged_registry(old: std.json.Value, additions: Vec<Registered>, o: Options) -> str {
+    let files: Vec<str> = []
+    let replaced: Vec<str> = []
+    for part in additions {
+        replaced.push(part.digest.clone())
+        files.push("${quote(part.digest)}:${quote(part.path)}")
+    }
+    let previous = field(old, "files")
+    if previous is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !replaced.contains(keys.get(i)) {
+                files.push("${quote(keys.get(i))}:${values.get(i).encode()}")
+            }
+        }
+    }
+    let depth = if o.depth is .Some(k) { "$k" } else { "null" }
+    let use_head = o.draft_head ?? false
+    let out = "{\"default\":${quote(o.profile)},\"vision\":${o.vision},\"head\":$use_head,\"depth\":$depth"
+    out.push(",\"files\":{${std.text.join(files, ",")}}")
+    if old is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let k = keys.get(i)
+            if k != "default" && k != "files" && k != "vision" && k != "head" && k != "depth" {
+                out.push(",${quote(k)}:${values.get(i).encode()}")
+            }
+        }
+    }
+    out.push("}\n")
+    out
+}
+
+fn import_weights(settings: Options, cat: std.json.Value) -> str needs { Native, std.sys.Fs, std.sys.Stdio } fails { Rejected } {
+    if settings.command == "import" && settings.sources.is_empty() { fail reject("Нужны абсолютные пути к GGUF или их каталогам") }
+    Native.private_files()
+    let o = settings.clone()
+    if o.profile.is_empty() { o.profile = "qwen4-mid-12gb" }
+    let m = identify(cat, o.profile)?
+    let roles = field(field(cat, "models"), m.id)
+    let mid = m.family == "qwen4"
+    let max: i64 = if mid { 3 } else { 7 }
+    let depth = o.depth ?? max
+    if depth < 0 || depth > max { fail reject("Недопустимая глубина DFlash2") }
+    if (o.draft_head ?? false) && (depth == 0 || m.family != "glimmer") {
+        fail reject("Для дополнительной головы требуется Glimmer с DFlash2")
+    }
+    let required: Vec<str> = ["model"]
+    if mid { required.push("model_2") }
+    if depth != 0 { required.push("draft") }
+    if o.draft_head ?? false { required.push("draft_head") }
+    if o.vision { required.push("mmproj") }
+    let previous = read_registry(o.store)?
+    let additions: Vec<Registered> = []
+    let downloaded: u64 = 0
+    let titles: Vec<str> = [m.title.clone(), "DFlash2 · D$depth", "Проектор изображений"]
+    for group in 0..3 {
+        let title = titles[group]
+        let bytes: u64 = 0
+        let pending: Vec<str> = []
+        for role in required {
+            let draft = role == "draft" || role == "draft_head"
+            let target: u64 = if draft { 1 } else if role == "mmproj" { 2 } else { 0 }
+            if target != group { continue }
+            let name = word(roles, role, "")?
+            let item = field(field(cat, "files"), name)
+            bytes = bytes + (field(item, "bytes").as_u64() ?? { fail reject("Нет записи в каталоге") })
+            pending.push(role.clone())
+        }
+        if pending.is_empty() { continue }
+        let choice = choose_source(o, title, bytes)?
+        // Если модель и драфтер лежат вместе, Enter на втором шаге
+        // проверяет также выбранный каталог первой части.
+        if o.command == "setup" && choice.strict { o.sources = choice.paths.clone() }
+        if choice.cancelled { return "{\"cancelled\":true}\n" }
+        for role in pending {
+            let name = word(roles, role, "")?
+            let item = field(field(cat, "files"), name)
+            let size = field(item, "bytes").as_u64() ?? { fail reject("Нет записи в каталоге") }
+            let digest = word(item, "sha256", "")?
+            let path = existing_weight(o, choice, previous, name, size, digest)?
+            if path.is_empty() {
+                if !choice.fetch { fail reject("Не найден файл $role для ${m.title}. Укажите путь или выполните setup") }
+                path = download_weight(o, name, item)?
+                downloaded = downloaded + 1
+            } else {
+                std.sys.Stdio.eprintln("Проверяется $role · ${size / 1048576} МиБ")
+                validate_file(path, item, .WeightHash)?
+            }
+            additions.push(Registered { digest, path })
+        }
+    }
+    std.sys.Fs.make_dir_all(o.store) ?? { fail reject("Нельзя создать каталог реестра") }
+    let held = std.sys.Fs.try_lock_path("${o.store}/.profiles-v4.lock") ?? { fail reject("Не удалось заблокировать реестр") }
+    let .Some(lock) = held else { fail reject("Реестр уже обновляется") }
+    defer lock.release()
+    let registry = read_registry(o.store)?
+    let data = merged_registry(registry, additions, o)
+    if data.len() > 1048576 { fail reject("Превышен размер файла регистрации") }
+    std.sys.Fs.write("${o.store}/profiles-v4.json", std.bytes.of_str(data)) ?? { fail reject("Не удалось записать реестр весов") }
+    "{\"profile\":${quote(m.key)},\"verified\":${additions.len()},\"copied\":0,\"downloaded\":$downloaded}\n"
+}
+
+test "Регистрация сохраняет сторонние настройки и прежние веса" {
+    let src = object(r#"{"files":{"a":"/one","b":"/two"},"option":[true],"vision":true}"#)?
+    let options = Options { command: "import", root: "", store: "", profile: "qwen4-v4-mid" }
+    let dst = object(merged_registry(src, [Registered { digest: "b", path: "/2" }], options))?
+    assert field(dst, "option").encode() == "[true]"
+    assert field(dst, "vision").as_bool() == .Some(false)
+    assert field(field(dst, "files"), "a").as_str() == .Some("/one")
+    assert field(field(dst, "files"), "b").as_str() == .Some("/2")
+    assert field(dst, "depth").is_null()
+}

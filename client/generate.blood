@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+@derive(Copy)
+struct Exchange {
+    fd: i32, started: bool = false, disconnected: bool = false, reading: bool = false,
+}
+
+fn event(mut x: Exchange, envelope: str, choices: str, meta: str) needs { Http } {
+    if !x.disconnected && Http.send(x.fd, "data: {$envelope,\"choices\":[$choices]$meta}\n\n") != 1 {
+        x.disconnected = true
+    }
+}
+
+fn chunk(mut x: Exchange, task: Task, delta: str, reason_text: str, meta: str) needs { Http } {
+    let finish = if reason_text == "" { "null" } else { quote(reason_text) }
+    let body = if task.raw { "\"text\":${quote(delta)}" } else { "\"delta\":{$delta}" }
+    event(mut x, task.envelope, "{\"index\":0,\"finish_reason\":$finish,$body}", meta)
+}
+
+fn publish(mut x: Exchange, mut task: Task, text: str, final: bool) needs { Http } {
+    let n = task.answer.content.len()
+    let k = task.answer.reasoning.len()
+    parse_channels(mut task.answer, text, final)
+    if task.sampling.stream && !x.disconnected {
+        let a = task.answer
+        if a.reasoning.len() > k {
+            chunk(mut x, task, "\"reasoning_content\":${quote(a.reasoning[k..a.reasoning.len()])}", "", "")
+        }
+        if a.content.len() > n {
+            let out = a.content[n..a.content.len()]
+            let delta = if task.raw { out.clone() } else { "\"content\":${quote(out)}" }
+            chunk(mut x, task, delta, "", "")
+        }
+    }
+}
+
+fn complete(mut x: Exchange, task: Task, result: Completion, stop: bool) needs { Http } {
+    let a = task.answer
+    let finish = if a.calls.len() > 0 { "tool_calls" } else if result.eos || stop { "stop" } else { "length" }
+    let meta = ",\"timings\":${result.timings}"
+    let usage = ",\"usage\":${result.usage}"
+    if task.sampling.stream {
+        if a.calls.len() > 0 { chunk(mut x, task, "\"tool_calls\":${formatted_calls(a.calls, true)}", "", "") }
+        chunk(mut x, task, "", finish, meta)
+        if task.sampling.usage { event(mut x, task.envelope, "", "$usage$meta") }
+        if !x.disconnected { let _ = Http.send(x.fd, "data: [DONE]\n\n") }
+    } else {
+        let choice = "{\"index\":0,\"finish_reason\":\"$finish\""
+        if task.raw { choice.push(",\"text\":${quote(a.content)}}") }
+        else {
+            choice.push(",\"message\":{\"role\":\"assistant\",\"content\":${quote(a.content)}")
+            if a.reasoning != "" { choice.push(",\"reasoning_content\":${quote(a.reasoning)}") }
+            if a.calls.len() > 0 { choice.push(",\"tool_calls\":${formatted_calls(a.calls, false)}") }
+            choice.push("}}")
+        }
+        reply(x.fd, 200, "application/json", "{${task.envelope},\"choices\":[$choice]$usage$meta}")
+    }
+}
+
+fn token_bytes(row: str, s: Session) -> Vec<u8> fails { Rejected } {
+    let parts = std.text.split_whitespace(row)
+    if parts.len() < 2 || parts.len() > 3 || parts[0] != "T" { fail reject("Ошибка протокола выдачи") }
+    let id = decimal(parts[1])?
+    if id >= s.model.vocab { fail reject("Токен вне словаря") }
+    if parts.len() == 3 {
+        return std.enc.hex_decode_vec(parts[2]) ?? { fail reject("Неверные байты ответа") }
+    }
+    for marker in s.tmpl.special {
+        if marker.id == id { return std.bytes.of_str(marker.text) }
+    }
+    []
+}
+
+fn generate(s: Session, mut x: Exchange, mut task: Task, mut buffer: Vec<u8>)
+    needs { Worker, Http } fails { Rejected } {
+    let start = Worker.millis()
+    let image_ms = 0.0
+    if !task.visual.is_empty() {
+        let before = Worker.nano()
+        x.reading = true
+        send_line(task.visual)?
+        let reply = wait_line(120000)?
+        x.reading = false
+        if reply != "OK" { fail reject("Проектор не принял изображение") }
+        image_ms = (Worker.nano() - before).to_f64() / 1000000.0
+    }
+    if task.sampling.stream {
+        x.started = true
+        if !headers(x.fd, 200, "text/event-stream", .None) { x.disconnected = true }
+        else { chunk(mut x, task, if task.raw { "" } else { "\"role\":\"assistant\"" }, "", "") }
+        // После V проектор уже принял данные. Даже при потере клиента
+        // перед первым событием завершаем запрос и дочитываем канал до DONE.
+        if x.disconnected && task.visual.is_empty() { return }
+    }
+    x.reading = true
+    send_line(task.command)?
+    let count: i64 = 0
+    let utf8: Vec<u8> = []
+    let pending = ""
+    let cancelled = false
+    let last = start
+    let poll_at = start
+    let tail = loop {
+        let row = read_line(25)?
+        let now = Worker.millis()
+        if now >= poll_at {
+            poll_busy(s, mut buffer)?
+            poll_at = now + 10
+            if !cancelled && Http.gone(x.fd) != 0 { x.disconnected = true }
+            if x.disconnected && !cancelled {
+                Worker.cancel()
+                cancelled = true
+            }
+        }
+        if row.is_empty() {
+            if now - last > 600000 { fail reject("Превышено время ожидания выдачи") }
+            continue
+        }
+        last = now
+        if row.starts_with("DONE ") { break row }
+        if !row.starts_with("T ") { fail reject("Неизвестный ответ вычислителя") }
+        count = count + 1
+        if count > s.profile.context - task.count { fail reject("Число токенов превышает контекст") }
+        // После stop и разрыва связи дочитываем канал до DONE. Частичная
+        // выдача не должна смешаться со следующим запросом пользователя.
+        if cancelled { continue }
+        let bytes = token_bytes(row, s)?
+        let text = decode_piece(mut utf8, bytes, false)
+        let piece = stopped_piece(mut pending, text, task.sampling.stops, false)
+        if !piece.text.is_empty() { publish(mut x, mut task, piece.text, false) }
+        if piece.stop || x.disconnected {
+            Worker.cancel()
+            cancelled = true
+        }
+    }
+    if !x.disconnected {
+        let text = if cancelled { "" } else { decode_piece(mut utf8, [], true) }
+        let piece = stopped_piece(mut pending, text, task.sampling.stops, true)
+        publish(mut x, mut task, piece.text, true)
+    }
+    let result = done(tail, count, task.count, s.profile.context, s.proposals, task.sampling.seed, Worker.millis() - start, image_ms)?
+    x.reading = false
+    if !x.disconnected { complete(mut x, task, result, cancelled) }
+}
+
+fn post(mut x: Exchange, r: Route, s: Session, mut buffer: Vec<u8>)
+    needs { Worker, Http, std.sys.Fs } fails { Rejected } {
+    let req = request_body(x.fd, r.length)?
+    if r.path == "/apply-template" {
+        let prompt = render(s.tmpl.style, req, s.options.effort)?
+        reply(x.fd, 200, "application/json", "{\"prompt\":${quote(prompt)}}")
+    } else if r.path == "/tokenize" {
+        let content = field(req, "content").as_str() ?? { fail reject("Нужен текст content") }
+        let ids = encode_ids(content, s.model, s.tmpl)?
+        if ids.is_empty() || ids.len() >= s.profile.context.to_u64() { fail reject("Текст не помещается в контекст") }
+        reply(x.fd, 200, "application/json", "{\"tokens\":${std.json.encode(ids)}}")
+    } else if r.path == "/v1/completions" && is_group(req) {
+        group_complete(mut x, s, req, mut buffer)?
+    } else {
+        let task = prepare(s, req, r.path == "/v1/completions")?
+        generate(s, mut x, mut task, mut buffer)?
+    }
+}
+
+fn serve_one(fd: i32, r: Route, s: Session, mut buffer: Vec<u8>)
+    needs { Worker, Http, std.sys.Fs } fails { Rejected } {
+    defer Http.finish(fd)
+    if r.code != 200 { api_error(fd, r.code, r.message)
+        return }
+    if !r.post { get(fd, r.path, s, false)
+        return }
+    let x = Exchange { fd }
+    try {
+        post(mut x, r, s, mut buffer)?
+    } catch {
+        Rejected { error } => {
+            if x.reading || Worker.alive() == 0 {
+                if !x.started { api_error(fd, 500, "Ошибка выполнения запроса") }
+                fail reject(error)
+            }
+            if !x.started { api_error(fd, 400, error) }
+        },
+    }
+}
+
+fn listen(s: Session) needs { Worker, Http, std.sys.Fs, std.sys.Stdio } fails { Rejected } {
+    if Http.begin() == 0 { fail reject("Сервер не смог начать приём запросов") }
+    std.sys.Stdio.eprintln("Готово · http://127.0.0.1:${s.options.port}/")
+    if std.os.target() is .Windows {
+        if s.options.open_chat && Http.browser(s.options.port.to_i32()) == 0 {
+            std.sys.Stdio.eprintln("Откройте показанный адрес в браузере.")
+        }
+    }
+    let buffer = Vec.filled<u8>(16384, 0)
+    loop {
+        if Worker.stopping() != 0 && Worker.issue() == 0 { break }
+        if Worker.alive() == 0 { fail reject(guard_problem(Worker.issue())) }
+        let fd: i32 = -1
+        let r = receive(100, s.options.port, s.profile.context > 131072 || s.options.vision, mut buffer, mut fd)?
+        if r.code != 0 { serve_one(fd, r, s, mut buffer)? }
+    }
+}

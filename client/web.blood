@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Pages {
+    html: str, app: str, v4: str, css: str, info: str, props: str,
+}
+
+struct Session {
+    model: Model, options: Options, profile: Profile, tmpl: Template, pages: Pages, proposals: i64,
+}
+
+fn adjust(source: str, m: Model, p: Profile) -> str {
+    let draft = if p.depth > 0 { "Глубина DFlash2 — ${p.depth}." } else { "Черновик отключён." }
+    let label = if p.depth > 0 { ">DFlash2 D${p.depth}<" } else { ">D0<" }
+    source.replace("hoshiro-qwen4-mid", m.label).replace("Qwen4 Mid", m.title).replace("4096", "${p.context}")
+        .replace("На входах от 2052 токенов включается прямая генерация без черновика.", draft)
+        .replace(">DFlash2<", label)
+}
+
+fn pages(dir: str, m: Model, o: Options, p: Profile, tmpl: Template) -> Pages needs { std.sys.Fs } fails { Rejected } {
+    let ctx = p.context
+    let html = adjust(local_text("$dir/index.html", 1048576)?, m, p)
+    let app = adjust(local_text("$dir/app.js", 2097152)?, m, p)
+    let v4 = local_text("$dir/v4.js", 1048576)?
+    let css = local_text("$dir/style.css", 1048576)?
+    if p.dynamic {
+        html = html.replace("Контекст — $ctx токенов вместе с историей.",
+            "Авто 1М. Контекст растёт шагом 16К. До 64К кеш остаётся на GPU, если есть место. Далее он переходит в оперативную память. Доступная длина зависит от свободной RAM.")
+    }
+    let temp = "${o.temp}"
+    if !temp.contains(".") && !temp.contains("e") { temp.push(".0") }
+    let vision = if o.vision { "1" } else { "0" }
+    let ext = "<script src=\"/v4.js\" defer data-vision=\"$vision\" data-family=\"${m.family}\" data-effort=\"${o.effort}\" data-temp=\"$temp\"></script>"
+    html = html.replace("<script src=\"/app.js\"", "$ext<script src=\"/app.js\"")
+        .replace("Температура — 0. ", "").replace(" Используй temperature = 0.", "")
+        .replace("шаблон Qwen4", "шаблон модели")
+    let info = "{\"id\":${quote(m.label)},\"object\":\"model\",\"created\":0,\"owned_by\":\"HoshiroEngine\""
+    info.push(",\"name\":${quote(m.title)},\"draft_depth\":${p.depth},\"vision\":${o.vision},\"context_length\":$ctx,\"max_model_len\":$ctx,\"fanout\":${o.fanout}}")
+    let glimmer = m.family == "glimmer"
+    let k: i64 = if glimmer { 64 } else { 20 }
+    let min = if glimmer { "0.05" } else { "0" }
+    let params = "{\"temperature\":$temp,\"top_k\":$k,\"top_p\":0.95,\"min_p\":$min,\"repeat_penalty\":1,\"presence_penalty\":0,\"frequency_penalty\":0}"
+    let props = "{\"model_path\":${quote(m.label)},\"chat_template\":${quote(tmpl.source)},\"total_slots\":1,\"default_generation_settings\":{\"n_ctx\":$ctx,\"params\":$params}}"
+    Pages { html, app, v4, css, info, props }
+}
+
+fn health(s: Session, state: str, busy: bool) -> str {
+    let status = state.clone()
+    let ready = status == "ok"
+    let extra = if s.profile.dynamic { "\"context_mode\":\"auto\",\"context_step\":16384,\"gpu_context_limit\":65536" }
+        else { "\"context_mode\":\"fixed\"" }
+    let label = quote(s.model.label)
+    let device = quote("CUDA · ${s.model.title}")
+    "{\"status\":\"$status\",\"ready\":$ready,\"busy\":$busy,\"model\":$label,\"context\":${s.profile.context},\"device\":$device,$extra}"
+}
+
+fn get(fd: i32, path: str, s: Session, busy: bool) needs { Http, Worker } {
+    match path {
+        "/" | "/index.html" => reply(fd, 200, "text/html", s.pages.html),
+        "/style.css" => reply(fd, 200, "text/css", s.pages.css),
+        "/app.js" => reply(fd, 200, "text/javascript", s.pages.app),
+        "/v4.js" => reply(fd, 200, "text/javascript", s.pages.v4),
+        "/health" => {
+            let ready = Worker.alive() == 1
+            reply(fd, if ready { 200 } else { 503 }, "application/json", health(s, if ready { "ok" } else { "error" }, busy))
+        },
+        "/props" => reply(fd, 200, "application/json", s.pages.props),
+        "/v1/models" => reply(fd, 200, "application/json", "{\"object\":\"list\",\"data\":[${s.pages.info}]}" ),
+        _ => {
+            if path == "/v1/models/${s.model.label}" { reply(fd, 200, "application/json", s.pages.info) }
+            else { api_error(fd, 404, "Путь не найден") }
+        },
+    }
+}
+
+// Единственный владелец протокола вычислителя. Пока он занят, разрешены
+// метаданные и веб-чат. Второй запрос генерации получает явный код 429.
+fn poll_busy(s: Session, mut buffer: Vec<u8>) needs { Http, Worker } fails { Rejected } {
+    let fd: i32 = -1
+    let r = receive(0, s.options.port, s.profile.context > 131072 || s.options.vision, mut buffer, mut fd)?
+    if r.code == 0 { return }
+    defer Http.finish(fd)
+    if r.code != 200 { api_error(fd, r.code, r.message) }
+    else if r.post { api_error(fd, 429, "Вычислитель занят") }
+    else { get(fd, r.path, s, true) }
+}

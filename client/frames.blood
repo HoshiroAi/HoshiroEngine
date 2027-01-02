@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn stable_letter(c: u32) -> bool {
+    (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+        (c >= 1040 && c <= 1103) || c == 1025 || c == 1105 ||
+        (c >= 19968 && c <= 40959)
+}
+
+// В обоих регулярных выражениях src/tokenizer.cpp пробел между буквами
+// начинает следующий фрагмент. Слияния BPE не пересекают его границу.
+// Никогда не режем произвольный UTF-8 по размеру и не вставляем новые пробелы.
+fn frame_end(text: str, start: u64, limit: u64, digits: bool) -> u64 fails { Rejected } {
+    if text.len() - start <= limit { return text.len() }
+    let i = start + limit
+    loop {
+        if i <= start { fail reject("Нет безопасной границы токенизации в пределах 1 МиБ. Сократите сплошной фрагмент текста") }
+        // В этой ревизии Qwen4 числа токенизируются по одной цифре.
+        if digits && text.byte(i) >= 48 && text.byte(i) <= 57 && text.byte(i-1) >= 48 && text.byte(i-1) <= 57 {
+            return i
+        }
+        if text.byte(i) == 32 && i+1 < text.len() {
+            let prev = text.floor_char_boundary(i-1)
+            if stable_letter(std.text.decode_char(text, prev).c) && stable_letter(std.text.decode_char(text, i+1).c) {
+                return i
+            }
+        }
+        i = i - 1
+    }
+}
+
+fn encode_ids(text: str, m: Model, tmpl: Template) -> Vec<i64> needs { Worker } fails { Rejected } {
+    let limit: u64 = 1048576
+    let step: u64 = 512
+    if text.len() <= step { return encode_frame(text, m.vocab)? }
+    if tmpl.special.is_empty() {
+        if text.len() <= limit { return encode_frame(text, m.vocab)? }
+        fail reject("В этом профиле входной текст ограничен 1 МиБ UTF-8")
+    }
+    let digits = m.family == "qwen4"
+    for marker in tmpl.special {
+        if marker.text.contains(" ") {
+            if text.len() <= limit { return encode_frame(text, m.vocab)? }
+            fail reject("У словаря есть многословные специальные маркеры. Введите до 1 МиБ UTF-8")
+        }
+        for i in 0..marker.text.len() {
+            if marker.text.byte(i) >= 48 && marker.text.byte(i) <= 57 { digits = false }
+        }
+    }
+    let ids: Vec<i64> = []
+    let pos: u64 = 0
+    loop {
+        if pos == text.len() { break }
+        let size = step
+        let end = loop {
+            let at: Option<u64> = try frame_end(text, pos, size, digits)
+            if at is .Some(i) { break i }
+            if size == limit { fail reject("Нет безопасной границы в пределах 1 МиБ. Сократите сплошной фрагмент") }
+            size = std.num.min(limit, size * 2)
+        }
+        let part = encode_frame(text[pos..end], m.vocab)?
+        if ids.len() + part.len() > 1048576 { fail reject("Превышено окно 1М токенов") }
+        for id in part { ids.push(id) }
+        pos = end
+    }
+    ids
+}
+
+test "Разбиение текста сохраняет пробел в начале следующего слова" {
+    let sample = "abc строка с 🦊 внутри. 下一 句话"
+    assert frame_end(sample, 0, 7, true)? == 3
+    let at = frame_end(sample, 3, 14, true)?
+    assert sample[3..at] == " строка"
+    let no_match: Option<u64> = try frame_end("x   y", 0, 4, true)
+    assert no_match.is_none()
+}

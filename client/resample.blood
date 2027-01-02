@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Raster { w: u64, h: u64, data: Vec<u8> }
+
+// EXIF 2–4 отражают оси, 5–8 меняют их местами. Порядок задаётся
+// относительно исходного растра до вычисления сетки проектора.
+fn orient(img: Raster, tag: u32) -> Raster {
+    let swap = tag >= 5
+    let w = if swap { img.h } else { img.w }
+    let h = if swap { img.w } else { img.h }
+    let flip_x = tag == 2 || tag == 3 || tag == 7 || tag == 8
+    let flip_y = tag == 3 || tag == 4 || tag == 6 || tag == 7
+    let data = Vec.filled<u8>(w*h*3, 0)
+    for y in 0..img.h {
+        let v = if flip_y { img.h-1-y } else { y }
+        for x in 0..img.w {
+            let u = if flip_x { img.w-1-x } else { x }
+            let a = 3 * (y*img.w + x)
+            let b = 3 * if swap { u*w + v } else { v*w + u }
+            data[b] = img.data[a]
+            data[b+1] = img.data[a+1]
+            data[b+2] = img.data[a+2]
+        }
+    }
+    Raster { w, h, data }
+}
+
+// Сетка обязана быть чётной. Половинные случаи округляются к чётному
+// частному. Целочисленная реализация даёт те же границы на обеих ОС.
+fn grid_extent(px: u64, longest: u64, grid: u64) -> u64 {
+    let divisor = 2*longest
+    let num = grid*px
+    let q = num / divisor
+    let rest = num % divisor
+    let up: u64 = if rest > longest || (rest == longest && q % 2 == 1) { 1 } else { 0 }
+    2 * std.num.max(1, q + up)
+}
+
+fn sinc(x: f64) -> f64 {
+    if x == 0.0 { return 1.0 }
+    let r = x * 3.141592653589793
+    std.f64.sin(r) / r
+}
+
+struct Taps { first: u64, weights: Vec<i32> }
+
+fn lanczos(src: u64, dst: u64) -> Vec<Taps> {
+    let scale = src.to_f64() / dst.to_f64()
+    let width = if scale > 1.0 { scale } else { 1.0 }
+    let radius = width * 3.0
+    let inv = 1.0 / width
+    let filters: Vec<Taps> = []
+    for i in 0..dst {
+        let center = (i.to_f64() + 0.5) * scale
+        let first = if center + 0.5 <= radius { 0 } else { (center - radius + 0.5).to_u64() }
+        let end = std.num.min(src, (center + radius + 0.5).to_u64())
+        let coeff: Vec<f64> = []
+        let sum = 0.0
+        for j in first..end {
+            let t = (j.to_f64() - center + 0.5) * inv
+            let k = if t >= -3.0 && t < 3.0 { sinc(t) * sinc(t / 3.0) } else { 0.0 }
+            coeff.push(k)
+            sum = sum + k
+        }
+        let weights: Vec<i32> = []
+        for k in coeff {
+            let v = (k / sum) * 4194304.0
+            let rounded = if v < 0.0 { v - 0.5 } else { v + 0.5 }
+            weights.push(rounded.to_i32())
+        }
+        filters.push(Taps { first, weights })
+    }
+    filters
+}
+
+fn clamp_byte(n: i64) -> u8 {
+    if n <= 0 { return 0 }
+    if n >= 1069547520 { return 255 }
+    (n / 4194304).to_u8()
+}
+
+// Lanczos-3, коэффициенты Q22. Как в контрольном клиенте, после первого
+// прохода значения уже округлены до байта. Слияние проходов меняет пиксели.
+fn resize_pass(src: Raster, size: u64, horizontal: bool) -> Raster {
+    let filters = lanczos(if horizontal { src.w } else { src.h }, size)
+    let w = if horizontal { size } else { src.w }
+    let h = if horizontal { src.h } else { size }
+    let data = Vec.filled<u8>(3*w*h, 0)
+    let step = if horizontal { 3 } else { 3*w }
+    for y in 0..h {
+        for x in 0..w {
+            let f = filters[if horizontal { x } else { y }]
+            let pos = 3 * if horizontal { y*src.w + f.first } else { f.first*w + x }
+            let r: i64 = 2097152
+            let g: i64 = 2097152
+            let b: i64 = 2097152
+            for k in f.weights {
+                let t = k.to_i64()
+                r = r + t * src.data[pos].to_i64()
+                g = g + t * src.data[pos+1].to_i64()
+                b = b + t * src.data[pos+2].to_i64()
+                pos = pos + step
+            }
+            let out = 3 * (y*w + x)
+            data[out] = clamp_byte(r)
+            data[out+1] = clamp_byte(g)
+            data[out+2] = clamp_byte(b)
+        }
+    }
+    Raster { w, h, data }
+}
+
+test "Визуальная сетка округляет половины к чётному, минимум два патча" {
+    assert grid_extent(1, 2000, 32) == 2
+    assert grid_extent(3, 8, 8) == 4
+    assert grid_extent(5, 8, 8) == 4
+    assert grid_extent(7, 8, 8) == 8
+    assert grid_extent(17, 17, 32) == 32
+}
+
+test "Lanczos сохраняет постоянный цвет после двух проходов" {
+    let r = Raster { w: 1, h: 2, data: [17, 255, 0, 17, 255, 0] }
+    let h = resize_pass(r, 5, true)
+    let v = resize_pass(h, 1, false)
+    for i in 0..5 {
+        assert v.data[i*3] == 17
+        assert v.data[i*3+1] == 255
+        assert v.data[i*3+2] == 0
+    }
+}

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Completion { eos: bool, timings: str, usage: str }
+
+fn nonnegative(token: str) -> f64 fails { Rejected } {
+    let v = number(token)?
+    if v < 0.0 { fail reject("Отрицательное время") }
+    v
+}
+
+fn count_field(v: str) -> i64 fails { Rejected } {
+    let n = decimal(v)?
+    if n > 2147483647 { fail reject("Переполнение счётчика DFlash2") }
+    n
+}
+
+// Время decode измеряется от первого ID до последнего. Для одного ID
+// интервал пуст. Незаявленные счётчики не заполняются фиктивными нулями.
+fn done(row: str, generated: i64, prompt: i64, ctx: i64, proposals: i64, seed: u64, wall_ms: u64, image_ms: f64)
+    -> Completion fails { Rejected } {
+    let a = std.text.split_whitespace(row)
+    if a.len() < 6 || a[0] != "DONE" || decimal(a[1])? != generated || generated < 0 ||
+        (a[2] != "1" && a[2] != "0") { fail reject("Неполная выдача") }
+    let eos = a[2] == "1"
+    let first = nonnegative(a[3])? + image_ms
+    let decode = nonnegative(a[4])?
+    let total = nonnegative(a[5])? + image_ms
+    let rate = if decode > 0.0 && generated > 1 {
+        std.f64.round_ties_even((generated - 1).to_f64() * 1000.0 / decode * 100.0) / 100.0
+    } else { 0.0 }
+    if !std.f64.is_finite(rate) { fail reject("Ошибка времени выдачи") }
+    let data = "{\"ttft_ms\":$first,\"decode_ms\":$decode,\"total_ms\":$total,\"tokens_per_second\":$rate"
+    if image_ms > 0.0 { data.push(",\"image_ms\":$image_ms") }
+    let cache: i64 = 0
+    if a.len() > 6 {
+        let version = a[6]
+        let width: u64 = match version {
+            "D1" => 18, "D2" => 22, "D3" => 26, "D4" => 27,
+            _ => fail reject("Неизвестный формат DFlash2"),
+        }
+        if a.len() != width { fail reject("Неполные счётчики DFlash2") }
+        let depth = count_field(a[7])?
+        let calls = count_field(a[8])?
+        let proposed = count_field(a[9])?
+        let accepted = count_field(a[10])?
+        let rollbacks = count_field(a[11])?
+        let solo = count_field(a[12])?
+        let paused = count_field(a[13])?
+        let discarded = count_field(a[14])?
+        let waves = calls - discarded
+        let size = if proposals > 0 { proposals } else { depth }
+        if depth > 7 || (depth == 0 && calls > 0) || waves < 0 ||
+            proposed < waves || proposed > waves * size || accepted > proposed ||
+            rollbacks > waves || paused + discarded > solo { fail reject("Несогласованные счётчики DFlash2") }
+        let draft = nonnegative(a[15])?
+        let verify = nonnegative(a[16])?
+        let rollback = nonnegative(a[17])?
+        let d = "{\"depth\":$depth,\"calls\":$calls,\"proposed\":$proposed,\"accepted\":$accepted"
+        d.push(",\"rollbacks\":$rollbacks,\"solo\":$solo,\"paused\":$paused,\"discarded\":$discarded")
+        d.push(",\"propose_ms\":$draft,\"save_verify_ms\":$verify,\"rollback_ms\":$rollback")
+        if width >= 22 {
+            let one = nonnegative(a[18])?
+            let inject = nonnegative(a[19])?
+            let moved = decimal(a[20])?
+            let build = nonnegative(a[21])?
+            d.push(",\"solo_ms\":$one,\"inject_ms\":$inject,\"swap_bytes\":$moved,\"build_ms\":$build")
+        }
+        if width >= 26 {
+            cache = count_field(a[22])?
+            let cut = count_field(a[23])?
+            if cache > cut || cut >= ctx || cache % 128 != 0 || cut % 128 != 0 { fail reject("Ошибка границы кеша") }
+            data.push(",\"prefix_hit\":$cache,\"prefix_saved\":$cut")
+        }
+        if version == "D3" {
+            if a[24].len() != 64 || a[25].len() != 64 || !std.enc.is_lower_hex(a[24]) || !std.enc.is_lower_hex(a[25]) {
+                fail reject("Ошибка отпечатка состояния")
+            }
+            data.push(",\"_state\":[${quote(a[24])},${quote(a[25])}]")
+        }
+        if version == "D4" {
+            let reason = a[24]
+            let fix = count_field(a[25])?
+            let bonus = count_field(a[26])?
+            if (reason != "limit" && reason != "eos" && reason != "cancelled") || (reason == "eos") != eos ||
+                fix + bonus > waves || fix > rollbacks || (reason == "limit" && fix + bonus != waves) {
+                fail reject("Несогласованная причина остановки")
+            }
+            data.push(",\"stop_reason\":${quote(reason)}")
+            d.push(",\"corrections\":$fix,\"bonus\":$bonus")
+        }
+        d.push("}")
+        data.push(",\"dflash\":$d")
+    }
+    data.push(",\"wall_ms\":$wall_ms,\"seed\":$seed,\"prompt_n\":$prompt,\"cache_n\":$cache")
+    data.push(",\"predicted_n\":$generated,\"predicted_per_second\":$rate,\"prompt_ms\":$first,\"predicted_ms\":$decode}")
+    let usage = "{\"prompt_tokens\":$prompt,\"completion_tokens\":$generated,\"total_tokens\":${prompt + generated}}"
+    Completion { eos, timings: data, usage }
+}

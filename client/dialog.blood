@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Style {
+    family: str, tools_head: str = "", tools_tail: str = "", bos: str = "", low: str = "", high: str = "",
+    recipients: str = "", with_tools: str = "", user: str = "", intro: str = "",
+}
+
+struct Call {
+    id: str, name: str, arguments: std.json.Value,
+}
+
+struct Turn {
+    role: str, body: str, visual: bool = false, thoughts: str, calls: Vec<Call>, reply_to: str,
+    name: str, recipient: str, timestamp: str, end_turn: bool,
+}
+
+struct Dialog {
+    turns: Vec<Turn>, tools: std.json.Value, effort: str, thinking: bool, preserve: bool, last_user: u64,
+}
+
+// В шаблонах trim соответствует str.strip. Кроме Unicode White_Space
+// он удаляет по краям четыре управляющих разделителя U+001C…U+001F.
+fn template_space(ch: std.text.Char) -> bool {
+    std.text.is_whitespace(ch) || (ch >= 28 && ch <= 31)
+}
+
+fn template_trim(s: str) -> str {
+    let a: u64 = 0
+    let b = s.len()
+    loop {
+        if a == b { return "" }
+        let ch = std.text.decode_char(s, a)
+        if !template_space(ch.c) { break }
+        a = a + ch.len
+    }
+    loop {
+        if b <= a { break }
+        let i = s.floor_char_boundary(b-1)
+        if !template_space(std.text.decode_char(s, i).c) { break }
+        b = i
+    }
+    s[a..b].clone()
+}
+
+// Статические фразы читаются только из проверенной ревизии шаблона GGUF.
+// Исходник шаблона не выполняется и не сохраняется в дистрибутиве.
+fn phrase(source: str, anchor: str) -> str fails { Rejected } {
+    let a = source.find(anchor) ?? { fail reject("Нет фразы шаблона") }
+    let b = source.find_from("' -}}", a) ?? { fail reject("Повреждён шаблон GGUF") }
+    source[a..b].clone().replace("\\n", "\n")
+}
+
+fn load_style(family: str, source: str, bos: str) -> Style fails { Rejected } {
+    if family == "qwen4" {
+        let head = phrase(source, "# Tools")?
+        let tail = phrase(source, "</tools>\\n\\nIf")?
+        let example = phrase(source, "<tool_call>\\n<function={")?
+        return Style { family: family.clone(), tools_head: head, tools_tail: "$tail$example" }
+    }
+    if family == "glimmer" { return glimmer_style(source, bos)? }
+    if family == "qwen38" { return qwen38_style(source)? }
+    Style { family: family.clone(), bos: bos.clone() }
+}
+
+fn mixed_text(s: str, family: str) -> str {
+    if family == "glimmer" { return escape_text(s) }
+    if family == "inkling" { return "<|message_user|><|content_text|>$s<|end_message|>" }
+    s.clone()
+}
+
+fn message_text(value: std.json.Value, family: str, role: str, intro: str, mut visual: bool) -> str fails { Rejected } {
+    if value.is_null() { return intro.clone() }
+    if value.as_str() is .Some(s) { return "$intro$s" }
+    if !value.is_array() { fail reject("Тип сообщения") }
+    for i in 0..value.len() {
+        if image_kind(word(at(value, i)?, "type", "")?) {
+            if role != "user" { fail reject("Картинка допустима только в сообщении пользователя") }
+            visual = true
+            break
+        }
+    }
+    let text = if visual && intro != "" { mixed_text(intro, family) } else { intro.clone() }
+    for i in 0..value.len() {
+        let part = at(value, i)?
+        let kind = word(part, "type", "")?
+        if image_kind(kind) {
+            text.push(match family {
+                "glimmer" => "<|image_start|><|image|><|image_end|>",
+                "inkling" => "<|message_user|><|content_image|><|unused_200054|><|end_message|>",
+                _ => "<|vision_start|><|image_pad|><|vision_end|>",
+            })
+        } else if kind == "text" || kind == "input_text" {
+            let piece = field(part, "text").as_str() ?? { fail reject("Нет текста") }
+            if visual { text.push(mixed_text(piece, family)) } else { text.push(piece) }
+        } else { fail reject("Неподдерживаемая часть сообщения") }
+    }
+    text
+}
+
+fn reasoning(value: std.json.Value) -> str fails { Rejected } {
+    if value.is_null() { return "" }
+    if value.as_str() is .Some(s) { return s.clone() }
+    if !value.is_array() { return spaced(value) }
+    let text = ""
+    for i in 0..value.len() {
+        let part = at(value, i)?
+        if part.as_str() is .Some(s) { text.push(s) }
+        else if field(part, "type").is_null() || word(part, "type", "")? == "text" {
+            text.push(field(part, "text").as_str() ?? "")
+        } else { text.push(spaced(part)) }
+    }
+    text
+}
+
+fn identifier(value: std.json.Value) -> str {
+    if value.is_null() { return "" }
+    value.as_str() ?? value.encode()
+}
+
+fn read_calls(list: std.json.Value) -> Vec<Call> fails { Rejected } {
+    let calls: Vec<Call> = []
+    if list.is_null() { return calls }
+    if !list.is_array() || list.len() > 1024 { fail reject("Некорректный массив tool_calls") }
+    for i in 0..list.len() {
+        let entry = at(list, i)?
+        let detail = field(entry, "function")
+        if !detail.is_object() { fail reject("Отсутствует function") }
+        let args = field(detail, "arguments")
+        if args.is_null() || args.as_str() == .Some("") { args = object("{}")? }
+        else if args.as_str() is .Some(encoded) { args = object(encoded)? }
+        if !args.is_object() { fail reject("Аргументы функции должны быть объектом") }
+        calls.push(Call {
+            id: identifier(field(entry, "id")), name: word(detail, "name", "")?, arguments: args,
+        })
+    }
+    calls
+}
+
+fn dialog(req: std.json.Value, family: str, default_effort: str) -> Dialog fails { Rejected } {
+    let options = field(req, "chat_template_kwargs")
+    if !options.is_null() && !options.is_object() { fail reject("Ожидался объект chat_template_kwargs") }
+    let effort = word(options, "reasoning_effort", word(req, "reasoning_effort", default_effort)?)?
+    let thinking = flag(options, "enable_thinking", flag(req, "enable_thinking", true)?)?
+    thinking = thinking && effort != "none" && effort != "off"
+    if !thinking { effort = "off" }
+    if family == "glimmer" && !thinking { fail reject("У Glimmer минимальный reasoning_effort равен low") }
+    if family == "qwen4" && effort == "medium" { effort = "high" }
+    if family == "qwen38" {
+        if effort == "high" { effort = "xhigh" }
+        if effort == "off" { effort = "low" }
+    }
+    if family == "inkling" && !thinking { effort = "none" }
+    if effort != "off" && effort != "low" && effort != "high" && effort != "xhigh" &&
+        !(family != "qwen4" && (effort == "medium" || effort == "none")) {
+        fail reject("Неизвестный режим рассуждения")
+    }
+    let preserve = flag(options, "preserve_thinking", flag(options, "preserve_reasoning", true)?)?
+    let tools = field(req, "tools")
+    if field(req, "tool_choice").as_str() == .Some("none") || tools.is_null() { tools = parse("[]")? }
+    if !tools.is_array() { fail reject("Нужен массив tools") }
+    let messages = field(req, "messages")
+    if !messages.is_array() || messages.len() == 0 { fail reject("Нужны сообщения") }
+    let turns: Vec<Turn> = []
+    let last_user: u64 = 0
+    for i in 0..messages.len() {
+        let msg = at(messages, i)?
+        let role = word(msg, "role", "")?
+        if role != "system" && role != "user" && role != "assistant" && role != "developer" && role != "tool" {
+            fail reject("Неизвестная роль")
+        }
+        let prefix = ""
+        let visual = false
+        if role == "user" {
+            last_user = i
+            if i + 1 == messages.len() {
+                let intro: Vec<str> = []
+                if flag(req, "review", false)? {
+                    intro.push("Перед ответом перепроверь расчёты и единицы измерения. Округляй только в конце.")
+                }
+                if word(field(req, "response_format"), "type", "")? == "json_object" {
+                    intro.push("Ответ должен содержать один объект JSON без разметки Markdown.")
+                }
+                if intro.len() > 0 { prefix = "${std.text.join(intro, "\n")}\n\n" }
+            }
+        }
+        let body = message_text(field(msg, "content"), family, role, prefix, mut visual)?
+        let rc = field(msg, "reasoning_content")
+        let thought = if family == "inkling" || family == "qwen38" { rc.as_str() ?? "" }
+            else if family == "glimmer" && (rc.is_null() || rc.as_str() == .Some("")) {
+                let v = field(msg, "reasoning")
+                if v.is_null() { "" } else { v.as_str() ?? repr(v) }
+            } else { reasoning(msg.get("reasoning_content") ?? field(msg, "reasoning"))? }
+        let timestamp = if field(msg, "render_timestamp").as_bool() == .Some(true) {
+            field(msg, "timestamp").as_str() ?? ""
+        } else { "" }
+        turns.push(Turn {
+            role, body, visual, thoughts: thought, calls: read_calls(field(msg, "tool_calls"))?,
+            reply_to: identifier(field(msg, "tool_call_id")), timestamp,
+            name: field(msg, "name").as_str() ?? "", recipient: field(msg, "recipient").as_str() ?? "user",
+            end_turn: field(msg, "end_turn").as_bool() ?? false,
+        })
+    }
+    Dialog { turns, tools, effort, thinking, preserve, last_user }
+}
+
+// Сортировать можно только серию ответов, где каждому результату соответствует
+// явный идентификатор последнего вызова. Сохраняем исходный порядок при пропуске.
+@derive(Copy)
+struct Position { rank: u64, index: u64 }
+
+fn message_order(turns: Vec<Turn>) -> Vec<u64> {
+    let ordered: Vec<u64> = []
+    let assistant = turns.len()
+    let i: u64 = 0
+    loop {
+        if i >= turns.len() { break }
+        if turns[i].role != "tool" || assistant == turns.len() {
+            if turns[i].role == "assistant" { assistant = i }
+            ordered.push(i)
+            i = i + 1
+            continue
+        }
+        let start = i
+        let pending: Vec<Position> = []
+        let calls = turns[assistant].calls
+        loop {
+            if i >= turns.len() || turns[i].role != "tool" { break }
+            let key = turns[i].reply_to
+            if !key.is_empty() {
+                for j in 0..calls.len() {
+                    if calls[j].id == key {
+                        pending.push(Position { rank: j, index: i })
+                        break
+                    }
+                }
+            }
+            i = i + 1
+        }
+        if pending.len() == i - start {
+            pending.sort_by { a, b =>
+                if a.rank == b.rank { a.index.cmp(b.index) } else { a.rank.cmp(b.rank) }
+            }
+            for item in pending { ordered.push(item.index) }
+        } else {
+            for j in start..i { ordered.push(j) }
+        }
+    }
+    ordered
+}
+
+fn qwen_calls(calls: Vec<Call>, mut text: str) {
+    for call in calls {
+        text.push("<tool_call>\n<function=${call.name}>\n")
+        if call.arguments is .Object { keys, values } {
+            for i in 0..keys.len() {
+                let item = values.get(i)
+                let value = item.as_str() ?? spaced(item)
+                text.push("<parameter=${keys.get(i)}>\n$value\n</parameter>\n")
+            }
+        }
+        text.push("</function>\n</tool_call>")
+    }
+}
+
+fn render_qwen4(style: Style, d: Dialog) -> str fails { Rejected } {
+    let text = "<|im_start|>system\nReasoning effort is set to ${d.effort}."
+    if d.tools.len() > 0 {
+        text.push("\n\n${style.tools_head}")
+        for i in 0..d.tools.len() {
+            let item = at(d.tools, i)?
+            if !item.is_object() { fail reject("Нужна схема инструмента") }
+            let detail = item.get("function") ?? item.clone()
+            if word(item, "type", "")? == "function" && item.get_view("function") is .Some(_) {
+                text.push(spaced(item))
+            } else {
+                text.push("{\"type\": \"function\", \"function\": ${spaced(detail)}}")
+            }
+            text.push("\n")
+        }
+        text.push(style.tools_tail)
+    }
+    text.push("<|im_end|>\n")
+    for idx in message_order(d.turns) {
+        let m = d.turns[idx]
+        let role = if m.role == "developer" { "system" } else { m.role.clone() }
+        text.push("<|im_start|>$role\n")
+        if role == "assistant" {
+            let thought = if !d.preserve && idx < d.last_user { "" } else { template_trim(m.thoughts) }
+            text.push("<think>$thought</think>${template_trim(m.body)}")
+            qwen_calls(m.calls, mut text)
+        } else {
+            text.push(m.body)
+            if role == "tool" { text.push("\n") }
+        }
+        text.push("<|im_end|>\n")
+    }
+    text.push("<|im_start|>assistant\n<think>")
+    if !d.thinking { text.push("</think>") }
+    text
+}
+
+fn render(style: Style, req: std.json.Value, default_effort: str) -> str needs { Worker } fails { Rejected } {
+    let d = dialog(req, style.family, default_effort)?
+    if style.family == "qwen4" { return render_qwen4(style, d)? }
+    if style.family == "qwen38" { return render_qwen38(style, d)? }
+    if style.family == "inkling" { return render_inkling(d)? }
+    if style.family == "glimmer" { return render_glimmer(style, d, local_date()?)? }
+    fail reject("Шаблон модели пока не поддерживается")
+}

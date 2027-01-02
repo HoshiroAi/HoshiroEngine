@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn integer(v: std.json.Value, key: str, fallback: i64) -> i64 fails { Rejected } {
+    let val = v.get(key) ?? { return fallback }
+    val.as_i64() ?? { fail reject("Поле $key должно быть целым") }
+}
+
+fn real(v: std.json.Value, key: str, fallback: f64) -> f64 fails { Rejected } {
+    let val = v.get(key) ?? { return fallback }
+    let n = val.as_f64() ?? { fail reject("Поле $key должно быть числом") }
+    if !std.f64.is_finite(n) { fail reject("Ожидалось конечное число") }
+    n
+}
+
+fn stopping_words(src: std.json.Value) -> Vec<str> fails { Rejected } {
+    let result: Vec<str> = []
+    if src.is_null() { return result }
+    if src.as_str() is .Some(s) { result.push(s.clone()) }
+    else if src.is_array() && src.len() <= 32 {
+        for i in 0..src.len() {
+            result.push(at(src, i)?.as_str() ?? { fail reject("Неверная строка остановки") })
+        }
+    } else { fail reject("Неверные строки остановки") }
+    for s in result {
+        if s.is_empty() || s.len() > 1024 { fail reject("Длина stop вне диапазона") }
+        let count: u64 = 0
+        for _ch in s.chars() { count = count + 1 }
+        if count > 256 { fail reject("Строка stop длиннее 256 символов") }
+    }
+    result
+}
+
+fn random_id() -> u64 needs { Worker } fails { Rejected } {
+    let seed: u64 = 0
+    if Worker.random(mut seed) == 0 { fail reject("Не удалось получить случайное число") }
+    seed
+}
+
+struct Sample {
+    temp: f64, top: f64, k: i64, low: f64, seed: u64, limit: i64, stream: bool, usage: bool, stops: Vec<str>,
+}
+
+fn sampling(req: std.json.Value, model: Model, opts: Options, context: i64) -> Sample needs { Worker } fails { Rejected } {
+    let chosen = word(req, "model", model.label)?
+    if chosen != model.label && !(model.id == "qwen4-v4-mid" && chosen == "hoshiro-qwen4-mid") {
+        fail reject("Запущена другая модель")
+    }
+    if integer(req, "n", 1)? != 1 { fail reject("Поддерживается один ответ") }
+    let gl = model.family == "glimmer"
+    let temp = real(req, "temperature", opts.temp)?
+    let top = real(req, "top_p", 0.95)?
+    let k = integer(req, "top_k", if gl { 64 } else { 20 })?
+    let low = real(req, "min_p", if gl { 0.05 } else { 0.0 })?
+    if temp < 0.0 || temp > 5.0 || top <= 0.0 || top > 1.0 || k < 1 || k > 64 || low < 0.0 || low >= 1.0 {
+        fail reject("Неверные параметры выборки")
+    }
+    let seed_field = field(req, "seed")
+    let seed = if seed_field.is_null() || seed_field.as_i64() == .Some(-1) {
+        random_id()? % 4294967296
+    } else { seed_field.as_u64() ?? { fail reject("Неверное значение seed") } }
+    let limit = context
+    if !field(req, "max_completion_tokens").is_null() { limit = integer(req, "max_completion_tokens", context)? }
+    else if !field(req, "max_tokens").is_null() { limit = integer(req, "max_tokens", context)? }
+    if limit < 1 { fail reject("Недопустимый лимит ответа") }
+    let stream = flag(req, "stream", false)?
+    let usage = flag(field(req, "stream_options"), "include_usage", false)?
+    let stops = stopping_words(field(req, "stop"))?
+    Sample { temp, top, k, low, seed, limit, stream, usage, stops }
+}
+
+fn check_dynamic(n: i64, available: i64, free: i64) fails { Rejected } {
+    if n <= 16384 { return }
+    let pages = (n + 16383) / 16384
+    let extra = pages * 12 + if n > 65536 { pages * 110 } else { 0 }
+    if std.num.min(available - 8576, free - 2432) < extra {
+        fail reject("Недостаточно RAM для $n токенов. Освободите память или сократите запрос.")
+    }
+}
+
+fn dynamic_memory(n: i64) needs { Worker, std.sys.Fs } fails { Rejected } {
+    if n > 16384 {
+        if std.os.target() is .Windows {
+            let stats = Vec.filled<u64>(8, 0)
+            stats[0] = 64
+            if Worker.win_memory(mut stats) == 0 { fail reject("Не удалось проверить память Windows") }
+            let free = (stats[2] / 1048576).to_i64()
+            let commit = (stats[4] / 1048576).to_i64()
+            check_dynamic(n, std.num.min(free, commit), free)?
+            return
+        }
+        let data = std.sys.Fs.read_text("/proc/meminfo") ?? { fail reject("Ошибка чтения доступной RAM") }
+        let rows = data.lines()
+        check_dynamic(n, mem_mib(rows, "MemAvailable")?, mem_mib(rows, "MemFree")?)?
+    }
+}
+
+fn token_array(value: std.json.Value, vocab: i64) -> Vec<i64> fails { Rejected } {
+    let ids: Vec<i64> = []
+    if value is .List { items } {
+        if items.len() > 1048576 { fail reject("Слишком много входных ID") }
+        for i in 0..items.len() {
+            let id = items.get(i).as_i64() ?? { fail reject("Требуется плоский массив входных ID") }
+            if id < 0 || id >= vocab { fail reject("Некорректный ID") }
+            ids.push(id)
+        }
+    } else { fail reject("Ожидался массив токенов") }
+    ids
+}
+
+struct Task {
+    sampling: Sample, raw: bool, visual: str = "", count: i64, command: str, answer: Answer, envelope: str,
+}
+
+fn prepare(s: Session, req: std.json.Value, raw: bool) -> Task needs { Worker, std.sys.Fs } fails { Rejected } {
+    let p = s.profile
+    let cfg = sampling(req, s.model, s.options, p.context)?
+    let text = ""
+    let ids: Vec<i64> = []
+    if raw && field(req, "prompt").is_array() {
+        ids = token_array(field(req, "prompt"), s.model.vocab)?
+    } else {
+        text = if raw { word(req, "prompt", "")? } else { render(s.tmpl.style, req, s.options.effort)? }
+        if text.is_empty() { fail reject("Нужен непустой текст") }
+        ids = encode_ids(text, s.model, s.tmpl)?
+        if raw && s.model.family == "glimmer" && !ids.is_empty() && ids[0] != 200000 {
+            let prefixed: Vec<i64> = [200000]
+            for i in ids { prefixed.push(i) }
+            ids = prefixed
+        }
+    }
+    let visual = ""
+    if !raw {
+        let img = picture(req, s.model.family, s.options, mut ids)?
+        if img.w > 0 { visual = "V ${img.begin} ${img.w} ${img.h} ${std.enc.hex_str(img.rgb)}" }
+    }
+    let count = ids.len().to_i64()
+    if count == 0 || count >= p.context { fail reject("Контекст ${p.context}, на входе $count") }
+    if p.dynamic { dynamic_memory(count)? }
+    let limit = std.num.min(cfg.limit, p.context - count)
+    let command = "0 $limit ${p.depth}"
+    for id in ids {
+        command.push(" ")
+        std.text.push_i64(mut command, id)
+    }
+    let answer = answer_for(s.model.family, text, field(req, "tools"), raw)
+    let prefix = if raw { "cmpl-" } else { "chatcmpl-" }
+    let typ = if raw { "text_completion" }
+        else if cfg.stream { "chat.completion.chunk" } else { "chat.completion" }
+    let id = random_id()?
+    let envelope = "\"id\":\"$prefix$id\",\"object\":\"$typ\",\"created\":${Worker.epoch()},\"model\":${quote(s.model.label)}"
+    send_line("S ${cfg.temp} ${cfg.top} ${cfg.k} ${cfg.low} ${cfg.seed}")?
+    if wait_line(20000)? != "OK" { fail reject("Выборка не принята ядром") }
+    Task { sampling: cfg, raw, visual, count, command, answer, envelope }
+}
+
+test "Переход KV на RAM с учётом шага 16К" {
+    check_dynamic(16384, 0, 0)?
+    check_dynamic(16385, 8600, 2456)?
+    check_dynamic(65536, 8624, 2480)?
+    check_dynamic(65537, 9186, 3042)?
+    let low: Option<()> = try check_dynamic(65537, 9185, 3042)
+    assert low.is_none()
+    let short: Option<()> = try check_dynamic(65537, 9186, 3041)
+    assert short.is_none()
+}

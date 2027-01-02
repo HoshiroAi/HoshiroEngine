@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn from_stdin() -> str needs { std.sys.Stdio } fails { Rejected } {
+    let raw = std.sys.Stdio.read_all_bytes(16777216) ?? { fail reject("Ошибка ввода или превышен лимит 16 МиБ") }
+    raw.to_str() ?? { fail reject("Нужен UTF-8") }
+}
+
+fn cpu_item(o: Options, m: Model, tmpl: Template, input: str) -> str needs { Worker } fails { Rejected } {
+    let req = object(input)?
+    let apply = o.command == "render"
+    let prompt = if apply { render(tmpl.style, req, o.effort)? } else { word(req, "content", "")? }
+    let parts: Vec<str> = []
+    if apply { parts.push("\"prompt\":${quote(prompt)}") }
+    if !apply || o.with_tokens {
+        let ids = encode_ids(prompt, m, tmpl)?
+        if apply {
+            let img = picture(req, m.family, o, mut ids)?
+            if img.w > 0 {
+                let digest = sha256(img.rgb)
+                parts.push("\"image\":{\"begin\":${img.begin},\"grid\":[${img.w},${img.h}],\"rgb_sha256\":\"$digest\"}")
+            }
+        }
+        parts.push("\"tokens\":${std.json.encode(ids)}")
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+fn cpu_run(o: Options, m: Model, dir: str) -> str needs { Worker, std.sys.Stdio } fails { Rejected } {
+    defer Worker.end()
+    let tmpl = tokenizer(dir, m)?
+    let data = from_stdin()?
+    if !o.jsonl { return "${cpu_item(o, m, tmpl, data)?}\n" }
+    for line in data.lines() {
+        if Worker.alive() == 0 { fail reject("Токенизатор остановлен") }
+        let item = try { cpu_item(o, m, tmpl, line)? }
+            catch { Rejected { error } => std.json.encode(Rejected { error }) }
+        std.sys.Stdio.write_out("$item\n") ?? { fail reject("Ошибка записи ответа") }
+    }
+    ""
+}
+
+// Диагностика аргументов не обращается к файлам весов и не раскрывает пути.
+fn configuration(o: Options, m: Model, p: Profile) -> str fails { Rejected } {
+    let stub = m.clone()
+    let flags = o.clone()
+    for i in 0..flags.tune.len() { flags.tune[i] = "@tune" }
+    stub.weights = "@model"
+    stub.second = "@model_2"
+    stub.draft = "@draft"
+    if o.vision { stub.projector = "@mmproj" }
+    if (o.draft_head ?? false) && p.depth > 0 { stub.head = "@draft_head" }
+    let args = engine_args(stub, flags, p, 11584)?
+    "{\"model\":${quote(m.id)},\"context\":${p.context},\"depth\":${p.depth},\"dynamic\":${p.dynamic},\"argv\":${std.json.encode(args)}}"
+}
+
+fn model_list(catalog: std.json.Value, registry: std.json.Value, o: Options) -> str needs { Native } fails { Rejected } {
+    let entries = field(catalog, if o.profiles { "profiles" } else { "models" })
+    let list: Vec<str> = []
+    if entries is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let m = identify(catalog, key)?
+            let roles: Vec<str> = if m.family == "qwen4" { ["model", "model_2"] } else { ["model"] }
+            if (o.depth ?? 1) != 0 { roles.push("draft") }
+            if o.vision { roles.push("mmproj") }
+            let present: u64 = 0
+            for role in roles {
+                let f = registered(catalog, m, registry, role, false) ?? ""
+                if f != "" { present = present + 1 }
+            }
+            let details = "\"profile\":${quote(key)},\"title\":${quote(m.title)},\"registered\":$present,\"files\":${roles.len()}"
+            list.push("{$details}")
+        }
+    }
+    "[${std.text.join(list, ",")}]\n"
+}
+
+fn run(args: Vec<str>) -> str needs { Win, Native, Worker, Http, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } fails { Rejected } {
+    if args.is_empty() || args.contains("--help") { return usage_text() }
+    if args[0] == "--version" { return "0.5.2\n" }
+    let home = std.sys.Env.var_non_empty(if std.os.target() is .Windows { "LOCALAPPDATA" } else { "HOME" }) ?? { fail reject("Нет домашнего каталога") }
+    let o = cli(args, home)?
+    if !args.contains("--runtime-root") {
+        let self_path = program_path()?
+        let base = std.text.rsplit_once(self_path, "/") ?? { fail reject("Неизвестный каталог программы") }
+        let marker = "${base.before}/native.version"
+        let exists: Option<std.sys.Stat> = try std.sys.Fs.lstat(marker)
+        if exists is .Some(_) {
+            if local_text(marker, 128)?.trim() != "0.5.2" { fail reject("Неизвестная версия поставки") }
+            o.root = base.before.clone()
+        }
+    }
+    if !args.contains("--store") && std.sys.Env.var_non_empty("HOSHIRO_MODELS") is .Some(store) {
+        if !rooted(store) { fail reject("HOSHIRO_MODELS должен быть абсолютным путём") }
+        o.store = store.clone()
+    }
+    if o.command == "probe" { return "${std.json.encode(probe()?)}\n" }
+    if o.command == "verify" {
+        let checked = verified_runtime(o.root, true)?
+        let ver = word(object(local_text("$checked/manifest.json", 65536)?)?, "version", "")?
+        return "{\"version\":\"0.5.2\",\"package_version\":${quote(ver)},\"compute_version\":${quote(if ver == "0.5.0" { "0.5.0" } else { "0.5.1" })},\"native_files_verified\":true}\n"
+    }
+    let connect = o.command == "import" || o.command == "prepare" || o.command == "pull" || o.command == "setup" || o.command == "remove"
+    if !connect && o.command != "render" && o.command != "tokenize" && o.command != "serve" &&
+        o.command != "doctor" && o.command != "plan" && o.command != "config" && o.command != "models" {
+        fail reject("Неизвестная команда. См. --help")
+    }
+    let cat = object(catalog_text())?
+    if connect {
+        let _ = verified_runtime(o.root, false)?
+        if o.wizard && !wizard(mut o)? { return "{\"cancelled\":true}\n" }
+        if o.profile.is_empty() { defaults(mut o, read_registry(o.store)?)? }
+        if o.command == "remove" { return unregister(o, cat)? }
+        return import_weights(o, cat)?
+    }
+    let registry = read_registry(o.store)?
+    if o.command == "models" { return model_list(cat, registry, o)? }
+    defaults(mut o, registry)?
+    for i in 0..o.tune.len() {
+        let path = absolute(o.tune[i])?
+        let st = std.sys.Fs.stat(path) ?? { fail reject("Недоступен TunePack") }
+        if !(st.kind is .File) || st.len == 0 || st.len > 32768 { fail reject("Нужен файл TunePack до 32 КиБ") }
+        o.tune[i] = path
+    }
+    let m = identify(cat, o.profile)?
+    let blank = Machine { os: "linux", cpu: "x86_64", total_ram: 0, ram: 0, free_ram: 0, gpu: [] }
+    let request = request_for(o, m, blank)?
+    let p = profile_for(request)?
+    if o.command == "config" { return "${configuration(o, m, p)?}\n" }
+    let dir = verified_runtime(o.root, false)?
+    if o.command == "render" || o.command == "tokenize" {
+        m.weights = registered(cat, m, registry, "model", false)?
+        return cpu_run(o, m, dir)?
+    }
+    request.machine = probe()?
+    let budget = plan(request)?
+    if o.command == "plan" { return "${std.json.encode(budget)}\n" }
+    if o.command == "serve" { enter_scope(budget, args)? }
+    resolve_weights(mut m, registry, p.depth, o)?
+    if o.command == "doctor" { return "{\"plan\":${std.json.encode(budget)},\"weights_verified\":true}\n" }
+    if Http.bind(o.port.to_i32()) == 0 { fail reject("Порт занят или недоступен") }
+    defer Http.unbind()
+    defer Worker.end()
+    let t = tokenizer(dir, m)?
+    Worker.end()
+    let argv = engine_args(m, o, p, budget.vram_limit_mib)?
+    std.sys.Stdio.eprintln("${m.title} · D${p.depth} · контекст ${p.context}. Загрузка…")
+    open_engine(dir, argv, budget)?
+    let web = pages(dir, m, o, p, t)?
+    let tree = layout(m, o, p)
+    let proposals = if m.family == "qwen4" || tree.branches <= 1 { 0 } else { tree.rows - 1 }
+    listen(Session { model: m, options: o, profile: p, tmpl: t, pages: web, proposals })?
+    ""
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let result = try { provide { Win, Native, Worker, Http } { run(std.os.args())? } } catch {
+        Rejected { error } => {
+            std.sys.Stdio.eprintln(error)
+            return 2
+        }
+    }
+    std.sys.Stdio.write_out(result)?
+    0
+}

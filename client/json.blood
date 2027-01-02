@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+
+fn parse(s: str) -> std.json.Value fails { Rejected } {
+    std.json.Value.parse(s) ?? { fail reject("Некорректный JSON") }
+}
+
+fn object(s: str) -> std.json.Value fails { Rejected } {
+    let v = parse(s)?
+    if !v.is_object() { fail reject("Ожидался объект JSON") }
+    v
+}
+
+fn field(v: std.json.Value, name: str) -> std.json.Value {
+    v.get(name) ?? std.json.Value.Null
+}
+
+fn word(v: std.json.Value, name: str, fallback: str) -> str fails { Rejected } {
+    let value = v.get(name) ?? { return fallback.clone() }
+    value.as_str() ?? { fail reject("Поле $name должно быть строкой") }
+}
+
+fn flag(v: std.json.Value, name: str, fallback: bool) -> bool fails { Rejected } {
+    let value = v.get(name) ?? { return fallback }
+    value.as_bool() ?? { fail reject("Поле $name должно быть логическим") }
+}
+
+fn at(v: std.json.Value, i: u64) -> std.json.Value fails { Rejected } {
+    v.at(i) ?? { fail reject("Ожидался массив") }
+}
+
+fn quote(s: str) -> str { std.json.encode(s) }
+
+// Запятые и двоеточия внутри строк не меняются. Порядок полей в схеме
+// инструмента и пробелы между значениями входят в текст запроса к модели.
+fn spaced(v: std.json.Value) -> str {
+    let s = v.encode()
+    let result = ""
+    let quoted = false
+    let escaped = false
+    let start: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if escaped { escaped = false }
+        else if c == 92 { escaped = true }
+        else if c == 34 { quoted = !quoted }
+        else if !quoted && (c == 44 || c == 58) {
+            result.push(s[start..i+1])
+            result.push(" ")
+            start = i + 1
+        }
+    }
+    result.push(s[start..s.len()])
+    result
+}

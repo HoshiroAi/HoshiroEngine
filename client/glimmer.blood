@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn local_date() -> str needs { Worker } fails { Rejected } {
+    let dst = Vec.filled<u8>(10, 0)
+    if Worker.date(mut dst) == 0 { fail reject("Ошибка чтения даты") }
+    std.text.from_utf8(dst) ?? { fail reject("Неверная дата") }
+}
+
+// Только статические литералы известных макросов из проверенного GGUF.
+// Никакой интерпретации выражений или выполнения шаблона.
+fn literals(src: str, open: str, close: str) -> str fails { Rejected } {
+    let start = src.find(open) ?? { fail reject("Не найден блок шаблона") }
+    let end = src.find_from(close, start) ?? { fail reject("Блок шаблона не завершён") }
+    let text = ""
+    for row in src[start..end].clone().lines() {
+        let s = row.trim()
+        if s.starts_with("{{- '") && s.ends_with("' -}}") {
+            text.push(s[5..s.len()-5].clone().replace("\\n", "\n").replace("\\'", "'"))
+        }
+    }
+    text
+}
+
+fn glimmer_style(source: str, bos: str) -> Style fails { Rejected } {
+    let identity = phrase_until(source, "You are an open source", "', 'Knowledge")?
+    let cutoff = std.text.split_once(source, "cutoff_date | default('") ?? { fail reject("Нет даты обучения") }
+    let date = std.text.split_once(cutoff.after, "')") ?? { fail reject("Ошибка формата даты") }
+    Style {
+        family: "glimmer", bos: bos.clone(), intro: "$identity\n\nKnowledge cutoff: ${date.before}.",
+        tools_head: literals(source, "macro render_tool_defs", "set td =")?,
+        tools_tail: literals(source, "{{- '\\n\\n' -}}", "{%- endmacro")?,
+        recipients: literals(source, "macro render_valid_recipients", "{%- if tools")?,
+        with_tools: phrase_until(source, "- \"tool\" or ", "' -}}")?,
+        user: phrase_until(source, "- \"user\": messages", "' -}}")?,
+    }
+}
+
+fn escape_text(s: str) -> str {
+    s.replace("<|", "< |").replace("<image>", "< image>").replace("<video>", "< video>")
+}
+
+fn escape_header(s: str) -> str {
+    escape_text(s).replace("\r", " ").replace("\n", " ")
+}
+
+fn escape_attr(s: str) -> str {
+    escape_header(s).replace("&", "&amp;").replace("\"", "&quot;").replace("'", "&#39;")
+        .replace("<", "&lt;").replace(">", "&gt;")
+}
+
+fn tool_function(v: std.json.Value) -> std.json.Value { v.get("function") ?? v.clone() }
+
+fn tool_line(f: std.json.Value, name: str, deferred: bool) -> str {
+    let desc = field(f, "description").as_str() ?? ""
+    let first = "\n{\"name\": ${escape_text(quote(name))}, \"description\": "
+    if deferred {
+        desc.push(" [deferred: use tool_search to load full schema]")
+        return "$first${escape_text(quote(desc))}, \"defer_loading\": true}"
+    }
+    let params = field(f, "parameters")
+    let p = spaced(params)
+    if params.is_null() || (params.is_object() && params.len() == 0) {
+        p = "{\"type\": \"object\", \"properties\": {}, \"additionalProperties\": false}"
+    } else if params.is_object() && params.get_view("additionalProperties") is .None {
+        p = "${p[0..p.len()-1]}, \"additionalProperties\": false}"
+    }
+    "$first${escape_text(quote(desc))}, \"parameters\": ${escape_text(p)}}"
+}
+
+fn tool_defs(style: Style, tools: std.json.Value, mut names: Vec<str>) -> str fails { Rejected } {
+    let meta = ""
+    let fns = ""
+    let loose = false
+    for i in 0..tools.len() {
+        let tool = at(tools, i)?
+        if word(tool, "type", "")? == "namespace" {
+            let name = word(tool, "name", "")?
+            let desc = word(tool, "description", "")?
+            let deferred = flag(tool, "defer_loading", false)?
+            if !names.contains("$name.*") { names.push("$name.*") }
+            let members = field(tool, "tools")
+            let any_late = false
+            let any_early = false
+            for j in 0..members.len() {
+                let f = tool_function(at(members, j)?)
+                if field(f, "defer_loading").as_bool() == .Some(false) { any_early = true }
+                else { any_late = true }
+            }
+            if deferred {
+                if !desc.is_empty() { desc.push(" ") }
+                desc.push("[deferred: use tool_search to discover functions]")
+            }
+            meta.push("\n{\"name\": ${escape_text(quote(name))}, \"description\": ${escape_text(quote(desc))}")
+            if deferred { meta.push(", \"has_deferred_functions\": true") }
+            meta.push("}")
+            for j in 0..members.len() {
+                let f = tool_function(at(members, j)?)
+                let eager = any_late && any_early && field(f, "defer_loading").as_bool() == .Some(false)
+                if !deferred || eager {
+                    let qualified = "$name.${word(f, "name", "")?}"
+                    fns.push(tool_line(f, qualified, !eager && flag(f, "defer_loading", false)?))
+                }
+            }
+        } else {
+            let f = tool_function(tool)
+            let name = field(f, "name").as_str() ?? { fail reject("Нет имени инструмента") }
+            if !loose {
+                meta.push("\n{\"name\": \"\", \"description\": \"\"}")
+                names.push("[func_name] (e.g., $name)")
+                loose = true
+            }
+            fns.push(tool_line(f, name, flag(f, "defer_loading", false)?))
+        }
+    }
+    "${style.tools_head}// Tool metadata$meta\n// Function schemas$fns${style.tools_tail}"
+}
+
+fn glimmer_system(style: Style, d: Dialog, today: str, instructions: str) -> str fails { Rejected } {
+    let sys: Vec<str> = [style.intro.clone(), "Current date: $today."]
+    let mapped = escape_text(instructions).replace("Reasoning effort", "Reasoning strength")
+        .replace("Reasoning Effort", "Reasoning Strength").replace("reasoning effort", "reasoning strength")
+        .replace("REASONING EFFORT", "REASONING STRENGTH")
+    if !mapped.is_empty() { sys.push(mapped.clone()) }
+    let allowed: Vec<str> = ["\"self\"", "\"commentary\""]
+    let recipients = style.recipients.clone()
+    if d.tools.len() > 0 {
+        let names: Vec<str> = []
+        sys.push(tool_defs(style, d.tools, mut names)?.trim())
+        names.sort()
+        for name in names { allowed.push("\"${escape_header(name)}\"") }
+        recipients.push(style.with_tools)
+    }
+    allowed.push("\"user\"")
+    if !std.text.ascii_lower_str(mapped).contains("reasoning strength:") {
+        let level = match d.effort {
+            "low" => "8", "medium" => "32", "high" => "256", "xhigh" => "512",
+            _ => fail reject("Неподдерживаемый режим Glimmer"),
+        }
+        sys.push("Reasoning strength: $level.")
+    }
+    recipients.push("${style.user}\n# Valid recipients: ${std.text.join(allowed, ", ")}.")
+    sys.push(recipients)
+    "${style.bos}<|start|>system<|message|>${std.text.join(sys, "\n\n")}<|eot|>"
+}
+
+fn glimmer_call(call: Call, mut out: str) {
+    out.push("<|start|>assistant to=${escape_header(call.name)}<|message|>")
+    out.push("<atem:function_calls>\n<atem:invoke name=\"${escape_attr(call.name)}\">\n")
+    if call.arguments is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = escape_attr(keys.get(i))
+            let item = values.get(i)
+            let data = escape_text(item.as_str() ?? spaced(item))
+            out.push("<atem:parameter name=\"$key\">$data</atem:parameter>\n")
+        }
+    }
+    out.push("</atem:invoke>\n</atem:function_calls>")
+}
+
+fn render_glimmer(style: Style, d: Dialog, today: str) -> str fails { Rejected } {
+    let first = d.turns[0]
+    let has_system = first.role == "system" || first.role == "developer"
+    let instructions = if has_system { first.body.clone() } else { "" }
+    let text = glimmer_system(style, d, today, instructions)?
+    for i in 0..d.turns.len() {
+        if i == 0 && has_system { continue }
+        let m = d.turns[i]
+        let body = if m.visual { m.body.clone() } else { escape_text(m.body) }
+        if m.role == "tool" {
+            let name = call_name(d.turns, m, false)
+            if name == "" { fail reject("Для результата нужен вызов или имя инструмента") }
+            text.push("<|start|>tool ${escape_header(name)}<|message|><tool_output name=\"${escape_attr(name)}\">\n$body\n</tool_output><|eot|>")
+        } else if m.role == "assistant" {
+            if !m.thoughts.is_empty() { text.push("<|start|>assistant to=self<|message|>${escape_text(m.thoughts)}<|eom|>") }
+            if !m.calls.is_empty() {
+                if !body.is_empty() { text.push("<|start|>assistant to=commentary<|message|>$body<|eom|>") }
+                for j in 0..m.calls.len() {
+                    glimmer_call(m.calls[j], mut text)
+                    let follows = i + 1 < d.turns.len() && d.turns[i+1].role == m.role
+                    text.push(if follows || j+1 < m.calls.len() { "<|eom|>" } else { "<|eot|>" })
+                }
+            } else if !body.is_empty() || m.thoughts.is_empty() {
+                let who = if m.recipient == "" { "user" } else { m.recipient.clone() }
+                let end = who == "user" || (who != "self" && who != "commentary" && m.end_turn)
+                text.push("<|start|>assistant to=${escape_header(who)}<|message|>$body")
+                text.push(if end { "<|eot|>" } else { "<|eom|>" })
+            }
+        } else {
+            text.push("<|start|>${m.role}<|message|>")
+            if m.role == "user" && m.timestamp != "" { text.push("[${escape_header(m.timestamp)}] ") }
+            text.push("$body<|eot|>")
+        }
+    }
+    text.push("<|start|>assistant")
+    text
+}

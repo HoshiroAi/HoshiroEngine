@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Для разветвления оставляем хотя бы один индивидуальный входной токен
+// в каждой последовательности, даже если исходные строки совпали.
+fn shared_count(prompts: Vec<Vec<i64>>) -> i64 fails { Rejected } {
+    if prompts.is_empty() || prompts[0].is_empty() { fail reject("Пустой вход группы") }
+    let n = prompts[0].len() - 1
+    for i in 1..prompts.len() {
+        if prompts[i].is_empty() { fail reject("Пустой вход группы") }
+        n = std.num.min(n, prompts[i].len() - 1)
+        for j in 0..n {
+            if prompts[i][j] != prompts[0][j] {
+                n = j
+                break
+            }
+        }
+    }
+    n.to_i64()
+}
+
+fn is_group(req: std.json.Value) -> bool {
+    let v = field(req, "prompt")
+    if !v.is_array() || v.len() == 0 { return false }
+    let first = v.at(0) ?? { return false }
+    first.is_array() || first.is_str()
+}
+
+struct Group {
+    size: i64, shared: i64, inputs: i64, limit: i64, command: str, envelope: str, depth: i64,
+}
+
+fn prepare_group(s: Session, req: std.json.Value) -> Group needs { Worker } fails { Rejected } {
+    let list = field(req, "prompt")
+    let o = s.options
+    if s.model.family != "glimmer" || o.fanout < 2 || list.len() == 0 || list.len() > o.fanout.to_u64() {
+        fail reject("Для группы нужен Glimmer с --fanout от 2 до 4")
+    }
+    let cfg = sampling(req, s.model, o, s.profile.context)?
+    if cfg.temp != 0.0 || cfg.stream || !cfg.stops.is_empty() { fail reject("Для группы нужна температура 0 без stream и stop") }
+    let ids: Vec<Vec<i64>> = []
+    let max: i64 = 0
+    let total: i64 = 0
+    for i in 0..list.len() {
+        let prompt = at(list, i)?
+        let row: Vec<i64> = []
+        if prompt.is_array() { row = token_array(prompt, s.model.vocab)? }
+        else {
+            let text = prompt.as_str() ?? { fail reject("Ожидается список строк или векторов токенов") }
+            if text == "" { fail reject("Пустой вход группы") }
+            row = encode_ids(text, s.model, s.tmpl)?
+            if !row.is_empty() && row[0] != 200000 {
+                let v: Vec<i64> = [200000]
+                for id in row { v.push(id) }
+                row = v
+            }
+        }
+        let count = row.len().to_i64()
+        if count == 0 || count >= s.profile.context { fail reject("Вход группы не помещается в контекст") }
+        max = std.num.max(max, count)
+        total = total + count
+        ids.push(row)
+    }
+    let n = ids.len().to_i64()
+    let shared = shared_count(ids)?
+    let limit = std.num.min(cfg.limit, s.profile.context - max)
+    if field(req, "max_tokens").is_null() && field(req, "max_completion_tokens").is_null() {
+        limit = std.num.min(std.num.min(128, limit), o.tail - max + shared)
+    }
+    if limit < 1 || max - shared + limit > o.tail { fail reject("Не хватает личного окна --fanout-tail") }
+    let command = "F $limit ${s.profile.depth} $n"
+    for row in ids {
+        command.push(" ${row.len()}")
+        for token in row {
+            command.push(" ")
+            std.text.push_i64(mut command, token)
+        }
+    }
+    let envelope = "\"id\":\"cmpl-${random_id()?}\",\"object\":\"text_completion\",\"created\":${Worker.epoch()},\"model\":${quote(s.model.label)}"
+    send_line("S 0 ${cfg.top} ${cfg.k} ${cfg.low} ${cfg.seed}")?
+    if wait_line(20000)? != "OK" { fail reject("Выборка группы не принята") }
+    Group { size: n, shared, inputs: total, limit, command, envelope, depth: s.profile.depth }
+}
+
+struct Slot {
+    tokens: i64 = 0, first: u64 = 0, last: u64 = 0, proposed: i64 = 0, accepted: i64 = 0,
+    reason: str = "", data: Vec<u8> = [],
+}
+
+fn group_row(mut slots: Vec<Slot>, row: str, limit: i64, s: Session, nanos: u64) fails { Rejected } {
+    let parts = std.text.split_whitespace(row)
+    if parts.len() < 4 { fail reject("Неверная строка группы") }
+    let i = decimal(parts[1])?.to_u64()
+    if i >= slots.len() || slots[i].reason != "" { fail reject("Лишний ответ слота") }
+    if parts[0] == "B" && parts[2] == "T" {
+        if slots[i].tokens >= limit { fail reject("Превышено окно слота") }
+        let start = row.find("T ") ?? { fail reject("Нет токена в строке группы") }
+        let data = token_bytes(row[start..row.len()], s)?
+        if slots[i].tokens == 0 { slots[i].first = nanos }
+        slots[i].last = nanos
+        slots[i].tokens = slots[i].tokens + 1
+        for b in data { slots[i].data.push(b) }
+    } else if parts[0] == "SLOT" && parts.len() == 6 {
+        let count = decimal(parts[2])?
+        let proposed = decimal(parts[4])?
+        let accepted = decimal(parts[5])?
+        if count != slots[i].tokens || accepted > proposed || (parts[3] != "0" && parts[3] != "1") {
+            fail reject("Некорректные счётчики группы")
+        }
+        slots[i].proposed = proposed
+        slots[i].accepted = accepted
+        slots[i].reason = if parts[3] == "1" { "stop" } else { "length" }
+    } else { fail reject("Неверная строка группы") }
+}
+
+fn group_result(g: Group, slots: Vec<Slot>, tail: str, elapsed: u64) -> str fails { Rejected } {
+    let v = std.text.split_whitespace(tail)
+    if v.len() != 10 || v[0] != "FDONE" || decimal(v[1])? != g.shared || v[9] != "0" {
+        fail reject("Групповой запрос выполнен не полностью")
+    }
+    let choices: Vec<str> = []
+    let stats: Vec<str> = []
+    let total: i64 = 0
+    let participating: i64 = 0
+    let start: u64 = 0
+    for i in 0..slots.len() {
+        let item = slots[i]
+        if item.reason == "" { fail reject("Нет результата слота") }
+        let text = std.text.from_utf8_lossy(item.data)
+        total = total + item.tokens
+        choices.push("{\"index\":$i,\"text\":${quote(text)},\"finish_reason\":${quote(item.reason)}}")
+        let stat = "{\"predicted_n\":${item.tokens},\"reason\":${quote(item.reason)},\"draft_n\":${item.proposed},\"draft_n_accepted\":${item.accepted}"
+        if item.tokens > 0 {
+            participating = participating + 1
+            start = std.num.max(start, item.first)
+            stat.push(",\"ttft_ms\":${item.first.to_f64() / 1000000.0},\"total_ms\":${item.last.to_f64() / 1000000.0}")
+            if item.tokens > 1 && item.last > item.first {
+                let rate = (item.tokens-1).to_f64() * 1000000000.0 / (item.last-item.first).to_f64()
+                stat.push(",\"decode_tps\":$rate")
+            }
+        }
+        stat.push("}")
+        stats.push(stat)
+    }
+    let ms = elapsed.to_f64() / 1000000.0
+    let rate = if ms > 0.0 { total.to_f64() * 1000.0 / ms } else { 0.0 }
+    let decode = if total > participating && elapsed > start {
+        "${(total-participating).to_f64() * 1000000000.0 / (elapsed-start).to_f64()}"
+    } else { "null" }
+    let usage = "{\"prompt_tokens\":${g.inputs},\"completion_tokens\":$total,\"total_tokens\":${g.inputs+total}}"
+    let computed = g.inputs - (g.size-1)*g.shared
+    let t = "{\"fanout\":${g.size},\"prompt_n\":${g.inputs},\"computed_prompt_n\":$computed,\"shared_n\":${g.shared}"
+    t.push(",\"predicted_n\":$total,\"depth\":${g.depth},\"calls\":${decimal(v[2])?},\"rows\":${decimal(v[3])?}")
+    t.push(",\"prompt_ms\":${nonnegative(v[4])?},\"engine_total_ms\":${nonnegative(v[5])?},\"propose_ms\":${nonnegative(v[6])?}")
+    t.push(",\"verify_ms\":${nonnegative(v[7])?},\"inject_ms\":${nonnegative(v[8])?},\"slots\":[${std.text.join(stats, ",")}]")
+    t.push(",\"total_ms\":$ms,\"aggregate_tps\":$rate,\"aggregate_decode_tps\":$decode}")
+    "{${g.envelope},\"choices\":[${std.text.join(choices, ",")}],\"usage\":$usage,\"timings\":$t}"
+}
+
+fn group_complete(mut x: Exchange, s: Session, req: std.json.Value, mut buffer: Vec<u8>) needs { Http, Worker } fails { Rejected } {
+    let g = prepare_group(s, req)?
+    let slots = Vec.filled<Slot>(g.size.to_u64(), Slot {})
+    x.reading = true
+    let start = Worker.nano()
+    send_line(g.command)?
+    let last = Worker.millis()
+    let poll_at = last
+    loop {
+        let row = read_line(25)?
+        let now = Worker.millis()
+        if now >= poll_at {
+            poll_busy(s, mut buffer)?
+            poll_at = now + 10
+        }
+        if row.is_empty() {
+            if now - last > 600000 { fail reject("Таймаут группы") }
+            continue
+        }
+        last = now
+        let elapsed = Worker.nano()-start
+        if row.starts_with("FDONE ") {
+            let result = group_result(g, slots, row, elapsed)?
+            x.reading = false
+            reply(x.fd, 200, "application/json", result)
+            return
+        }
+        group_row(mut slots, row, g.limit, s, elapsed)?
+    }
+}
+
+test "Разбиение общего префикса для Glimmer" {
+    assert shared_count([[1, 2, 3], [1, 2, 4], [1, 2, 5, 6]])? == 2
+    assert shared_count([[1, 2, 3], [1, 2, 3]])? == 2
+    assert shared_count([[1], [1, 2]])? == 0
+    assert shared_count([[1, 2], [3, 4]])? == 0
+}

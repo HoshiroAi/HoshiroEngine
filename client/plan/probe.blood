@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn mem_mib(lines: Vec<str>, key: str) -> i64 fails { Rejected } {
+    for line in lines {
+        if line.starts_with("$key:") {
+            let pair = line.split(":")
+            if pair.len() != 2 { break }
+            let values = pair[1].trim().split(" ")
+            if values.len() != 2 || values[1] != "kB" { break }
+            return decimal(values[0])? / 1024
+        }
+    }
+    fail reject("Ошибка чтения $key из /proc/meminfo")
+}
+
+fn gpu_rows(text: str) -> Vec<Gpu> fails { Rejected } {
+    let cards: Vec<Gpu> = []
+    for row in text.lines() {
+        let v = row.split(",")
+        if v.len() != 5 { fail reject("Неизвестный ответ nvidia-smi") }
+        cards.push(Gpu {
+            name: v[0].trim(), cc: v[1].trim(), driver: v[2].trim(),
+            total: decimal(v[3].trim())?, free: decimal(v[4].trim())?,
+        })
+    }
+    cards
+}
+
+// Только фиксированные команды без оболочки. Запрос не загружает модель.
+fn output(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { Rejected } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = if std.os.target() is .Windows { 10000000000 } else { 6000000000 }
+    let response = std.sys.Process.run(cmd) ?? { fail reject("Не удалось получить данные через $program") }
+    response.stdout.trim()
+}
+
+fn query_gpu(smi: str) -> Vec<Gpu> needs { std.sys.Process } fails { Rejected } {
+    let csv = output(smi, [
+        "--query-gpu=name,compute_cap,driver_version,memory.total,memory.free",
+        "--format=csv,noheader,nounits",
+    ])?
+    gpu_rows(csv)?
+}
+
+fn probe() -> Machine needs { Win, std.sys.Process, std.sys.Fs } fails { Rejected } {
+    if std.os.target() is .Windows { return windows_probe()? }
+    if std.os.target() != .Linux { fail reject("Нет сборки для этой платформы") }
+    let cpu = output("uname", ["-m"])?
+    let libc = output("getconf", ["GNU_LIBC_VERSION"])?.split(" ")
+    let stats = std.sys.Fs.read_text("/proc/meminfo") ?? { fail reject("Не удалось прочитать /proc/meminfo") }
+    let lines = stats.lines()
+    Machine {
+        os: "linux", cpu, libc, total_ram: mem_mib(lines, "MemTotal")?,
+        ram: mem_mib(lines, "MemAvailable")?, free_ram: mem_mib(lines, "MemFree")?,
+        gpu: query_gpu("nvidia-smi")?,
+    }
+}

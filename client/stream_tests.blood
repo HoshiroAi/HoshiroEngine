@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+test "UTF-8 на каждом стыке токенов" {
+    let source = "я 👩🏽‍💻 — 中文 café 🌙"
+    let bytes: [u8] = source
+    for i in 0..(bytes.len + 1) {
+        let buf: Vec<u8> = []
+        let a = decode_piece(mut buf, bytes[0..i], false)
+        let b = decode_piece(mut buf, bytes[i..bytes.len], true)
+        assert "$a$b" == source && buf.len() == 0
+    }
+    let buf: Vec<u8> = []
+    let s = ""
+    for i in 0..bytes.len {
+        s.push(decode_piece(mut buf, bytes[i..i+1], false))
+    }
+    assert s == source && buf.len() == 0
+}
+
+test "Стоп-строка с неполным совпадением и общим началом" {
+    let stops: Vec<str> = ["🧊конец", "🧊контакт", "Стоп"]
+    let buf = ""
+    assert stopped_piece(mut buf, "abc🧊ко", stops, false).text == "abc"
+    let second = stopped_piece(mut buf, "шки🧊к", stops, false)
+    assert !second.stop && second.text == "🧊кошки"
+    let last = stopped_piece(mut buf, "онец дальше Стоп", stops, false)
+    assert last.stop && last.text == "" && buf == ""
+    assert stopped_piece(mut buf, "Ст", stops, true).text == "Ст"
+}
+
+test "Разметка ответов и инструментов на каждом стыке" {
+    let tools = parse(r#"[{"function":{"name":"f","parameters":{"properties":{"s":{"type":"string"}}}}}]"#)?
+    let s = "план</think>результат<tool_call>\n<function=f>\n<parameter=s>\n01\n</parameter>\n<parameter=n>\n10\n</parameter>\n</function>\n</tool_call>."
+    for i in 0..(s.len() + 1) {
+        if !s.is_char_boundary(i) { continue }
+        let a = answer_for("qwen4", "<think>", tools, false)
+        parse_channels(mut a, s[0..i], false)
+        parse_channels(mut a, s[i..s.len()], true)
+        assert a.content == "результат." && a.reasoning == "план"
+        assert a.calls.len() == 1 && a.calls[0].name == "f"
+        assert a.calls[0].arguments.encode() == r#"{"s":"01","n":10}"#
+        assert parse(formatted_calls(a.calls, true))?.len() == 1
+    }
+}
+
+test "Glimmer и Inkling раздельно выводят служебный и видимый текст" {
+    let g = answer_for("glimmer", "", std.json.Value.Null, false)
+    parse_channels(mut g, "<|start|>assistant to=self<|mess", false)
+    parse_channels(mut g, "age|>Мысль<|eom|>assistant to=user<|message|>Ответ<|eom|>", true)
+    assert g.reasoning == "Мысль" && g.content == "Ответ"
+    let a = answer_for("inkling", "", std.json.Value.Null, false)
+    parse_channels(mut a, "<|content_thinking|>Да<|end_message|><|content_text|>Ок<|end_message|>", true)
+    assert a.reasoning == "Да" && a.content == "Ок"
+}
+
+test "Формат DONE D4 и скорость от первого токена до последнего" {
+    let row = "DONE 5 0 120.5 40 160.5 D4 3 2 4 2 1 1 0 0 2.3 4.2 0.1 0 0 320 0 128 256 limit 1 1"
+    let c = done(row, 5, 800, 4096, 0, 7, 180, 0.0)?
+    let t = object(c.timings)?
+    assert !c.eos && field(t, "tokens_per_second").as_f64() == .Some(100.0)
+    assert field(field(t, "dflash"), "accepted").as_i64() == .Some(2)
+    assert field(t, "cache_n").as_i64() == .Some(128)
+    let invalid = ["DONE 6 0 0 2 3", "DONE 5 2 3 4 5", "DONE 5 1 nan 0 0", "DONE 5 0 2 inf 4",
+        "DONE 5 0 1 -2 0", "DONE 5 0 1 2 3 D5", "DONE 5 0 1 2 3 D1 0 1 1 0 0 0 0 0 0 0 0"]
+    for s in invalid {
+        let bad: Option<Completion> = try done(s, 5, 10, 4096, 0, 1, 200, 0.0)
+        assert bad.is_none()
+    }
+    let single = done("DONE 1 1 10 0 10", 1, 3, 32, 0, 12, 12, 0.0)?
+    assert field(parse(single.timings)?, "tokens_per_second").as_f64() == .Some(0.0)
+}

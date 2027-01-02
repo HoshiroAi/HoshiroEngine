@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn phrase_until(src: str, prefix: str, suffix: str) -> str fails { Rejected } {
+    let start = src.find(prefix) ?? { fail reject("Нет фразы шаблона") }
+    let end = src.find_from(suffix, start) ?? { fail reject("Неверная граница фразы") }
+    src[start..end].clone().replace("\\n", "\n").replace("\\'", "'")
+}
+
+fn qwen38_style(source: str) -> Style fails { Rejected } {
+    Style {
+        family: "qwen38",
+        low: phrase_until(source, "Reasoning effort is set to low.", "' %}")?,
+        high: phrase_until(source, "Reasoning effort is set to xhigh.", "' %}")?,
+        tools_head: phrase_until(source, "# Tools\\n", "\" }}")?,
+        tools_tail: phrase_until(source, "\\n\\nIf you choose", "' }}")?,
+    }
+}
+
+fn render_qwen38(style: Style, d: Dialog) -> str fails { Rejected } {
+    let out = ""
+    let intro: Vec<str> = []
+    if d.thinking && d.effort == "low" { intro.push(style.low.clone()) }
+    if d.thinking && d.effort == "xhigh" { intro.push(style.high.clone()) }
+    if d.tools.len() > 0 {
+        let data = style.tools_head.clone()
+        for i in 0..d.tools.len() { data.push("\n${spaced(at(d.tools, i)?)}") }
+        data.push("\n</tools>${style.tools_tail}")
+        intro.push(data)
+    }
+    if d.turns[0].role == "system" && !template_trim(d.turns[0].body).is_empty() { intro.push(template_trim(d.turns[0].body)) }
+    if !intro.is_empty() { out.push("<|im_start|>system\n${std.text.join(intro, "\n\n")}<|im_end|>\n") }
+    let query = d.turns.len()
+    for i in 0..d.turns.len() {
+        let msg = d.turns[i]
+        if msg.role == "user" {
+            let body = template_trim(msg.body)
+            if !body.starts_with("<tool_response>") || !body.ends_with("</tool_response>") { query = i }
+        }
+    }
+    if query == d.turns.len() { fail reject("Не найден запрос пользователя") }
+    for i in 0..d.turns.len() {
+        let msg = d.turns[i]
+        let body = template_trim(msg.body)
+        if msg.role == "system" && i == 0 { continue }
+        if msg.role == "user" {
+            out.push("<|im_start|>user\n$body<|im_end|>\n")
+        } else if msg.role == "assistant" {
+            out.push("<|im_start|>assistant\n")
+            if d.preserve || i > query { out.push("<think>\n${template_trim(msg.thoughts)}\n</think>\n\n") }
+            out.push(body)
+            for k in 0..msg.calls.len() {
+                if k > 0 { out.push("\n") }
+                else if !body.is_empty() { out.push("\n\n") }
+                qwen_calls([msg.calls[k].clone()], mut out)
+            }
+            out.push("<|im_end|>\n")
+        } else if msg.role == "tool" {
+            if i > 0 && d.turns[i-1].role != "tool" { out.push("<|im_start|>user") }
+            out.push("\n<tool_response>\n$body\n</tool_response>")
+            if i + 1 == d.turns.len() || d.turns[i+1].role != "tool" { out.push("<|im_end|>\n") }
+        } else { fail reject("Роль недоступна в этой позиции для Qwen3.8") }
+    }
+    out.push("<|im_start|>assistant\n<think>\n")
+    if !d.thinking { out.push("\n</think>\n\n") }
+    out
+}

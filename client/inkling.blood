@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn repr(v: std.json.Value) -> str {
+    match v {
+        .Null => "None",
+        .Bool(flag) => if flag { "True" } else { "False" },
+        .Number(_) => v.encode(),
+        .Str(s) => {
+            if s.contains("'") && !s.contains("\"") { return quote(s) }
+            let escaped = s.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+                .replace("\t", "\\t").replace("\r", "\\r")
+            "'$escaped'"
+        },
+        .List { items } => {
+            let entries: Vec<str> = []
+            for i in 0..items.len() { entries.push(repr(items.get(i))) }
+            "[${std.text.join(entries, ", ")}]"
+        },
+        .Object { keys, values } => {
+            let entries: Vec<str> = []
+            for i in 0..keys.len() {
+                let key = repr(std.json.Value.Str(keys.get(i).clone()))
+                entries.push("$key: ${repr(values.get(i))}")
+            }
+            "{${std.text.join(entries, ", ")}}"
+        },
+    }
+}
+
+// В декларациях инструментов сортировка рекурсивна. В истории вызовов
+// сортируется только верхний уровень аргументов.
+fn sorted_json(value: std.json.Value, recursive: bool) -> str {
+    if value is .Object { keys, values } {
+        let indexes: Vec<u64> = []
+        for i in 0..keys.len() { indexes.push(i) }
+        indexes.sort_by { a, b => keys.get(a).cmp(keys.get(b)) }
+        let out: Vec<str> = []
+        for i in indexes {
+            let v = values.get(i)
+            let literal = if recursive { sorted_json(v, true) } else { v.encode() }
+            out.push("${quote(keys.get(i))}:$literal")
+        }
+        return "{${std.text.join(out, ",")}}"
+    }
+    if recursive {
+        if value is .List { items } {
+            let out: Vec<str> = []
+            for i in 0..items.len() { out.push(sorted_json(items.get(i), true)) }
+            return "[${std.text.join(out, ",")}]"
+        }
+    }
+    value.encode()
+}
+
+fn call_name(turns: Vec<Turn>, msg: Turn, inkling: bool) -> str {
+    if !msg.name.is_empty() || msg.reply_to.is_empty() { return msg.name.clone() }
+    let result = if inkling { "" } else { msg.reply_to.clone() }
+    for turn in turns {
+        for call in turn.calls {
+            if call.id == msg.reply_to {
+                if inkling { result.push(call.name) }
+                else { result = call.name.clone() }
+            }
+        }
+    }
+    result
+}
+
+fn render_inkling(d: Dialog) -> str fails { Rejected } {
+    let level = match d.effort {
+        "none" => "0", "minimal" => "0.1", "low" => "0.2", "medium" => "0.7",
+        "high" => "0.9", "xhigh" | "max" => "0.99", _ => fail reject("Некорректный режим Inkling"),
+    }
+    let intro = "<|message_system|><|content_text|>Thinking effort level: $level<|end_message|>"
+    let inserted = false
+    let out = ""
+    if d.tools.len() > 0 {
+        let defs: Vec<str> = []
+        for i in 0..d.tools.len() {
+            let item = at(d.tools, i)?
+            let f = item.get("function") ?? item.clone()
+            let desc = quote(field(f, "description").as_str() ?? "")
+            let name = quote(field(f, "name").as_str() ?? { fail reject("Нет имени инструмента") })
+            let args = field(f, "parameters")
+            let params = if args.is_null() { "{}" } else { sorted_json(args, true) }
+            let kind = quote(field(item, "type").as_str() ?? "function")
+            defs.push("{\"description\":$desc,\"name\":$name,\"parameters\":$params,\"type\":$kind}")
+        }
+        out.push("<|message_system|>tool_declare<|content_xml|>[${std.text.join(defs, ",")}]<|end_message|>")
+    }
+    for msg in d.turns {
+        if !inserted && msg.role != "system" {
+            out.push(intro)
+            inserted = true
+        }
+        let assistant = msg.role == "assistant"
+        let prefix = match msg.role {
+            "system" => "<|message_system|>",
+            "user" => "<|message_user|>",
+            "tool" => "<|message_tool|>${call_name(d.turns, msg, true)}",
+            "assistant" => "<|message_model|>${msg.name}",
+            _ => fail reject("Такая роль недоступна Inkling"),
+        }
+        if assistant && !msg.thoughts.is_empty() {
+            out.push("$prefix<|content_thinking|>${msg.thoughts}<|end_message|>")
+        }
+        if msg.visual { out.push(msg.body) }
+        else if !msg.body.is_empty() || !assistant || (msg.calls.is_empty() && msg.thoughts.is_empty()) {
+            out.push("$prefix<|content_text|>${msg.body}<|end_message|>")
+        }
+        if assistant {
+            for call in msg.calls {
+                if !msg.name.is_empty() && msg.name != call.name { fail reject("Не совпадают имена инструмента") }
+                let args = sorted_json(call.arguments, false)
+                out.push("<|message_model|>${call.name}<|content_invoke_tool_json|>{\"name\":${quote(call.name)},\"args\":$args}<|end_message|>")
+            }
+            out.push("<|content_model_end_sampling|>")
+        }
+    }
+    if !inserted { out.push(intro) }
+    out
+}

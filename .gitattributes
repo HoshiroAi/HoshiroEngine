@@ -6,5 +6,9 @@
 /benchmarks/*.ids -text
 /benchmarks/context*.txt -text
 /benchmarks/*.csv -text
-# Сохранять исходные переводы строк лицензии из пакета MarkupSafe.
-/LICENSE-markupsafe.txt -text whitespace=cr-at-eol
+/models/catalog.json -text
+/client/*.cmd text eol=lf
+/client/**/*.sh text eol=lf
+/client/*.sh text eol=lf
+/client/installer/*.bmp binary
+/client/installer/*.ico binary

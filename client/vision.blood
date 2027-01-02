@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+fn image_kind(k: str) -> bool {
+    k == "image" || k == "image_url" || k == "input_image"
+}
+
+fn decode_raster(url: str) -> Raster needs { Worker } fails { Rejected } {
+    let bad = "Нужны локальные данные PNG, JPEG или WebP в формате data URL"
+    let prefix = url.find(",") ?? { fail reject(bad) }
+    if prefix > 24 { fail reject(bad) }
+    let kind = std.text.ascii_lower_str(url[0..prefix].clone())
+    if kind != "data:image/png;base64" && kind != "data:image/jpeg;base64" && kind != "data:image/webp;base64" {
+        fail reject(bad)
+    }
+    let src = url[prefix+1..url.len()]
+    if src.is_empty() || src.len() > 16777216 { fail reject("Неверный размер изображения") }
+    let raw = std.enc.base64_decode_vec(src, .Standard) ?? { fail reject("Некорректный base64 изображения") }
+    let shape = Vec.filled<u32>(3, 0)
+    let empty: Vec<u8> = []
+    let rc = Worker.image(raw, mut shape, mut empty)
+    if rc == -1 { fail reject("Допустимо не более 16 Мп и 65535 пикселей по стороне") }
+    let w = shape[0].to_u64()
+    let h = shape[1].to_u64()
+    if rc != 1 || w == 0 || h == 0 || w*h > 16777216 { fail reject("Не удалось прочитать размеры изображения") }
+    let data = Vec.filled<u8>(3*w*h, 0)
+    if Worker.image(raw, mut shape, mut data) != 1 || w != shape[0].to_u64() || h != shape[1].to_u64() {
+        fail reject("Не удалось декодировать изображение")
+    }
+    let r = Raster { w, h, data }
+    if shape[2] == 1 { return r }
+    orient(r, shape[2])
+}
+
+struct Picture { w: u64 = 0, h: u64 = 0, begin: u64 = 0, rgb: Vec<u8> = [] }
+
+fn pixels(url: str, family: str, grid: u64) -> Picture needs { Worker } fails { Rejected } {
+    let patch: u64 = match family {
+        "qwen4" | "qwen38" => 16, "glimmer" => 14, "inkling" => 20,
+        _ => fail reject("Неизвестный тип проектора"),
+    }
+    let r = decode_raster(url)?
+    let size = std.num.max(r.w, r.h)
+    let w = grid_extent(r.w, size, grid)
+    let h = grid_extent(r.h, size, grid)
+    // В эталоне Pillow 13 вертикаль идёт первой при достаточно сильном
+    // уменьшении высоты. Сравнение разностей знаковое, ширина может расти.
+    let dx = r.w.to_i64() - (w*patch).to_i64()
+    let dy = r.h.to_i64() - (h*patch).to_i64()
+    if dy > 0 && dy > dx*2 { r = resize_pass(r, h*patch, false) }
+    if r.w != w*patch { r = resize_pass(r, w*patch, true) }
+    if r.h != h*patch { r = resize_pass(r, h*patch, false) }
+    Picture { w, h, rgb: r.data }
+}
+
+// Число позиций в контексте — четверть числа патчей. Проверяем
+// уникальность маркера уже после токенизации, до первой команды S.
+fn insert_image(mut ids: Vec<i64>, family: str, n: u64) -> u64 fails { Rejected } {
+    let marker: i64 = match family {
+        "qwen4" | "qwen38" => 248056, "glimmer" => 200090, "inkling" => 200054,
+        _ => fail reject("Нет маркера изображения для этой модели"),
+    }
+    let result: Vec<i64> = []
+    let begin = ids.len()
+    for i in 0..ids.len() {
+        if ids[i] != marker { result.push(ids[i]) }
+        else {
+            if begin != ids.len() { fail reject("Ожидался один маркер изображения") }
+            begin = i
+            for j in 0..n { result.push(marker) }
+        }
+    }
+    if begin == ids.len() { fail reject("Шаблон не содержит маркера изображения") }
+    ids = result
+    begin
+}
+
+fn picture(req: std.json.Value, family: str, o: Options, mut ids: Vec<i64>)
+    -> Picture needs { Worker } fails { Rejected } {
+    let messages = field(req, "messages")
+    let url = ""
+    if !messages.is_array() { return Picture {} }
+    for i in 0..messages.len() {
+        let msg = at(messages, i)?
+        let list = field(msg, "content")
+        if !list.is_array() { continue }
+        for j in 0..list.len() {
+            let item = at(list, j)?
+            if !image_kind(word(item, "type", "")?) { continue }
+            if !o.vision { fail reject("Для изображений запустите сервер с --vision") }
+            if !url.is_empty() { fail reject("Поддерживается одно изображение за запрос") }
+            let value = item.get("image_url") ?? field(item, "image")
+            url = if value.is_object() { word(value, "url", "")? } else { value.as_str() ?? "" }
+            if url.is_empty() { fail reject("Нет данных изображения") }
+        }
+    }
+    if url.is_empty() { return Picture {} }
+    let img = pixels(url, family, o.grid.to_u64())?
+    img.begin = insert_image(mut ids, family, img.w*img.h/4)?
+    img
+}
+
+test "Уникальный маркер не затрагивает соседние токены" {
+    let ids: Vec<i64> = [2, 200054, 4]
+    assert insert_image(mut ids, "inkling", 3)? == 1
+    assert ids.len() == 5 && ids[0] == 2 && ids[2] == 200054 && ids[4] == 4
+    let bad: Option<u64> = try insert_image(mut ids, "inkling", 2)
+    assert bad.is_none()
+    let missing: Option<u64> = try insert_image(mut ids, "qwen4", 2)
+    assert missing.is_none()
+}

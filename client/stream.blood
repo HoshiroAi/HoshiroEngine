@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Незавершённый UTF-8 может занять до трёх байт на стыке токенов.
+fn decode_piece(mut buf: Vec<u8>, bytes: [u8], final: bool) -> str {
+    for b in bytes { buf.push(b) }
+    let n = buf.len()
+    let cut = n
+    if !final && n > 0 {
+        let start = n - 1
+        loop {
+            let b = buf[start]
+            if b < 128 || b >= 192 || start == 0 || n - start == 4 { break }
+            start = start - 1
+        }
+        let lead = buf[start]
+        let needed: u64 = if lead >= 194 && lead <= 223 { 2 }
+            else if lead >= 224 && lead <= 239 { 3 }
+            else if lead >= 240 && lead <= 244 { 4 } else { 1 }
+        if n - start < needed {
+            let valid = true
+            if n - start > 1 {
+                let b = buf[start + 1]
+                valid = !(lead == 224 && b < 160) && !(lead == 237 && b > 159) &&
+                    !(lead == 240 && b < 144) && !(lead == 244 && b > 143)
+            }
+            if valid { cut = start }
+        }
+    }
+    let s = std.text.from_utf8_lossy(buf.view_of()[0..cut])
+    if cut == n { buf.clear() } else { buf = buf.slice(cut, n) }
+    s
+}
+
+fn suffix_to_keep(s: str, marker: str) -> u64 {
+    if marker.is_empty() || s.is_empty() { return 0 }
+    let k = std.num.min(s.len(), marker.len() - 1)
+    loop {
+        if k == 0 { return 0 }
+        if marker.is_char_boundary(k) && s.ends_with(marker[0..k]) { return k }
+        k = k - 1
+    }
+}
+
+struct Piece { text: str, stop: bool }
+
+fn stopped_piece(mut pending: str, text: str, stops: Vec<str>, final: bool) -> Piece {
+    if stops.is_empty() { return Piece { text: text.clone(), stop: false } }
+    pending.push(text)
+    let cut = pending.len()
+    let keep: u64 = 0
+    for marker in stops {
+        let found = pending.find(marker) ?? pending.len()
+        cut = std.num.min(cut, found)
+        if !final { keep = std.num.max(keep, suffix_to_keep(pending, marker)) }
+    }
+    let stop = cut < pending.len()
+    if !stop { cut = pending.len() - keep }
+    let part = pending[0..cut].clone()
+    if stop || cut == pending.len() { pending = "" } else { pending = pending[cut..pending.len()].clone() }
+    Piece { text: part, stop }
+}
+
+@derive(Copy)
+enum Channel { Header, Reasoning, Content, Tool }
+struct Answer {
+    family: str, channel: Channel, tools: std.json.Value, pending: str = "", content: str = "",
+    reasoning: str = "", calls: Vec<Call> = [],
+}
+
+fn answer_for(family: str, prompt: str, tools: std.json.Value, raw: bool) -> Answer {
+    let channel: Channel = if raw { .Content }
+        else if family == "glimmer" || family == "inkling" { .Header }
+        else if std.text.trim_end(prompt).ends_with("<think>") { .Reasoning } else { .Content }
+    Answer { family: if raw { "raw" } else { family.clone() }, channel, tools: tools.clone() }
+}
+
+fn put(mut a: Answer, text: str) {
+    if a.channel is .Reasoning { a.reasoning.push(text) }
+    else { a.content.push(text) }
+}
+
+fn consume(mut a: Answer, marker: str, final: bool) -> bool {
+    if (a.pending.find(marker) ?? a.pending.len()) < a.pending.len() {
+        let pair = std.text.split_once(a.pending, marker) ?? { return false }
+        put(mut a, pair.before)
+        a.pending = pair.after.clone()
+        return true
+    }
+    let k = if final { 0 } else { suffix_to_keep(a.pending, marker) }
+    let end = a.pending.len() - k
+    let chunk = a.pending[0..end].clone()
+    put(mut a, chunk)
+    a.pending = a.pending[end..a.pending.len()].clone()
+    false
+}
+
+fn parse_channels(mut a: Answer, text: str, final: bool) {
+    if a.family == "raw" { a.content.push(text)
+        return }
+    a.pending.push(text)
+    loop {
+        if a.pending.is_empty() { break }
+        let glimmer = a.family == "glimmer"
+        let inkling = a.family == "inkling"
+        let end = if glimmer { "<|eom|>" } else if inkling { "<|end_message|>" } else { "</tool_call>" }
+        if a.channel is .Header {
+            if glimmer {
+                let header = std.text.split_once(a.pending, "<|message|>") ?? { return }
+                let who = std.text.rsplit_once(header.before, "to=") ?? { return }
+                a.channel = match who.after.trim() {
+                    "self" => .Reasoning, "user" | "commentary" => .Content, _ => .Tool,
+                }
+                a.pending = header.after.clone()
+            } else {
+                let markers = ["<|content_thinking|>", "<|content_text|>", "<|content_invoke_tool_json|>"]
+                let first = a.pending.len()
+                let selected: u64 = 0
+                for i in 0..markers.len() {
+                    let pos = a.pending.find(markers[i]) ?? a.pending.len()
+                    if pos < first { first = pos
+                        selected = i }
+                }
+                if first == a.pending.len() { return }
+                a.channel = match selected { 0 => .Reasoning, 1 => .Content, _ => .Tool }
+                a.pending = a.pending[first + markers[selected].len()..a.pending.len()].clone()
+            }
+        } else if a.channel is .Tool {
+            let pos = a.pending.find(end) ?? a.pending.len()
+            let finished = pos != a.pending.len()
+            if !finished && !final { break }
+            let raw = a.pending[0..pos].clone()
+            a.pending = if finished { a.pending[pos + end.len()..a.pending.len()].clone() } else { "" }
+            parse_call(mut a, raw)
+            a.channel = if glimmer || inkling { .Header } else { .Content }
+        } else if glimmer || inkling {
+            if !consume(mut a, end, final) { return }
+            a.channel = .Header
+        } else if a.channel is .Reasoning {
+            if !consume(mut a, "</think>", final) { return }
+            a.channel = .Content
+        } else if a.tools.is_array() && a.tools.len() > 0 {
+            if !consume(mut a, "<tool_call>", final) { return }
+            a.channel = .Tool
+        } else {
+            a.content.push(a.pending)
+            a.pending = ""
+        }
+    }
+}
+
+fn formatted_calls(calls: Vec<Call>, indexed: bool) -> str {
+    let items: Vec<str> = []
+    for i in 0..calls.len() {
+        let c = calls[i]
+        let index = if indexed { ",\"index\":$i" } else { "" }
+        let detail = "{\"name\":${quote(c.name)},\"arguments\":${quote(spaced(c.arguments))}}"
+        items.push("{\"id\":\"call_$i\",\"type\":\"function\",\"function\":$detail$index}")
+    }
+    "[${std.text.join(items, ",")}]"
+}

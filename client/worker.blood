@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+@derive(Copy)
+@repr(C)
+struct Limits { available: i64, free_ram: i64, free_vram: i64, vram: i64 }
+
+extern service Worker {
+    fn image(raw: [u8], mut shape: [u32], mut rgb: [u8]) -> i32 = "hs_image"
+    @target(os: "windows")
+    fn win_memory(@ptr mut fields: [u64]) -> i32 = "GlobalMemoryStatusEx"
+    @target(os: "linux")
+    fn scope(high: i64, maximum: i64, args: [u8]) -> i32 = "hs_scope"
+    fn guard(limits: Limits) -> i32 = "hs_guard"
+    fn issue() -> i32 = "hs_guard_error"
+    fn alive() -> i32 = "hs_alive"
+    fn stopping() -> i32 = "hs_stopping"
+    fn spawn(root: [u8], args: [u8], gpu: i32) -> i32 = "hs_spawn"
+    fn write(line: [u8]) -> i32 = "hs_write"
+    fn line(ms: i32) -> i32 = "hs_line"
+    fn take(mut dst: [u8]) -> i32 = "hs_take"
+    fn nano() -> u64 = "hs_nano"
+    fn millis() -> u64 = "hs_millis"
+    fn date(mut out: [u8]) -> i32 = "hs_date"
+    fn epoch() -> u64 = "hs_epoch"
+    fn random(mut out: u64) -> i32 = "hs_random"
+    fn cancel() = "hs_cancel"
+    fn end() = "hs_end"
+}
+
+fn guard_problem(code: i32) -> str {
+    match code {
+        1 => "Карта занята или недоступна блокировка запуска",
+        2 => "Нет показаний NVML",
+        3 => "На GPU идёт другой расчёт",
+        4 => "Недостаточно VRAM или превышен лимит видеопамяти",
+        5 => "Недоступны системные счётчики памяти",
+        6 => "Обнаружена активная выгрузка в swap",
+        7 => "Достигнут температурный порог",
+        8 => "Высокая нагрузка на подсистему памяти",
+        9 => "Недостаточно RAM",
+        10 => "Получен сигнал остановки",
+        _ => "Вычислительный процесс остановлен",
+    }
+}
+
+fn argv_text(args: Vec<str>) -> str fails { Rejected } {
+    for s in args {
+        if s.is_empty() || s.contains("\n") || s.contains("\r") { fail reject("Некорректный аргумент") }
+        for i in 0..s.len() {
+            if s.byte(i) == 0 { fail reject("Недопустимый NUL в аргументах") }
+        }
+    }
+    std.text.join(args, "\n")
+}
+
+fn cgroup_value(path: str) -> str needs { std.sys.Fs } {
+    let v = std.sys.Fs.read_text(path) ?? { return "" }
+    v.trim()
+}
+
+fn limited(p: Plan) -> bool needs { std.sys.Fs } {
+    for row in cgroup_value("/proc/self/cgroup").lines() {
+        if row.starts_with("0::/") {
+            let path = "/sys/fs/cgroup${row[3..row.len()]}"
+            return cgroup_value("$path/memory.high") == "${p.high_mib * 1048576}" &&
+                cgroup_value("$path/memory.max") == "${p.max_mib * 1048576}" &&
+                cgroup_value("$path/memory.swap.max") == "0"
+        }
+    }
+    false
+}
+
+fn enter_scope(p: Plan, args: Vec<str>) needs { Worker, std.sys.Fs } fails { Rejected } {
+    if std.os.target() is .Windows { return }
+    if limited(p) { return }
+    if args.contains("--in-scope") { fail reject("Не применены ограничения памяти cgroup") }
+    let next = args.clone()
+    next.push("--in-scope")
+    let _ = Worker.scope(p.high_mib, p.max_mib, argv_text(next)?)
+    fail reject("Не удалось запустить systemd-run --user")
+}
+
+fn send_line(text: str) needs { Worker } fails { Rejected } {
+    if Worker.write("$text\n") != 1 { fail reject(guard_problem(Worker.issue())) }
+}
+
+fn read_line(ms: i32) -> str needs { Worker } fails { Rejected } {
+    let n = Worker.line(ms)
+    if n < 0 { fail reject(guard_problem(Worker.issue())) }
+    if n == 0 { return "" }
+    let bytes = Vec.filled<u8>(n.to_u64(), 0)
+    if Worker.take(mut bytes) != 1 { fail reject("Ошибка чтения канала") }
+    std.text.from_utf8(bytes) ?? { fail reject("Ошибка кодировки канала") }
+}
+
+fn wait_line(timeout: u64) -> str needs { Worker } fails { Rejected } {
+    let deadline = Worker.millis() + timeout
+    loop {
+        let row = read_line(100)?
+        if !row.is_empty() { return row }
+        if Worker.millis() >= deadline {
+            // Нельзя продолжать протокол с непрочитанным ответом.
+            Worker.end()
+            fail reject("Время ожидания ядра истекло")
+        }
+    }
+}
+
+fn template_hash(family: str) -> str fails { Rejected } {
+    match family {
+        "qwen4" => "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+        "qwen38" => "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
+        "glimmer" => "ea996e9c9830d740c1527fbd51a3dd88ef2633bbfce9a6e969b2d617af5f5be3",
+        "inkling" => "53a9035f3255945704b5857657cfb00c1165090c0641c4f782a0cbf268cc16dc",
+        _ => fail reject("Неизвестный шаблон"),
+    }
+}
+
+struct Marker { id: i64, text: str }
+struct Template { source: str, special: Vec<Marker>, style: Style }
+
+fn decode_hex(s: str) -> str fails { Rejected } {
+    let b = std.enc.hex_decode_vec(s) ?? { fail reject("Ожидалась шестнадцатеричная строка") }
+    std.text.from_utf8(b) ?? { fail reject("Ожидался текст UTF-8") }
+}
+
+fn tokenizer(dir: str, model: Model) -> Template needs { Worker } fails { Rejected } {
+    let argv = argv_text(["hoshiro-tokenizer", model.weights.clone()])?
+    if Worker.spawn(dir, argv, 0) != 1 { fail reject("Не удалось запустить токенизатор") }
+    send_line("J 1")?
+    let words = std.text.split_whitespace(wait_line(60000)?)
+    if words.len() < 2 || words[0] != "OK" { fail reject("Не получен шаблон из GGUF") }
+    let source = decode_hex(words[1])?
+    if sha256(source) != template_hash(model.family)? { fail reject("Неверная ревизия шаблона GGUF") }
+    let special: Vec<Marker> = []
+    let bos = ""
+    for i in 2..words.len() {
+        let pair = std.text.split_once(words[i], "=") ?? { fail reject("Ошибка спецтокена") }
+        let id = decimal(pair.before)?
+        let text = decode_hex(pair.after)?
+        if id == 200000 { bos = text.clone() }
+        special.push(Marker { id, text })
+    }
+    let style = load_style(model.family, source, bos)?
+    Template { source, special, style }
+}
+
+fn open_engine(dir: str, args: Vec<str>, plan: Plan) needs { Worker } fails { Rejected } {
+    let spec = Limits {
+        available: plan.min_available_mib, free_ram: plan.min_free_mib,
+        free_vram: plan.min_vram_free_mib, vram: plan.vram_limit_mib,
+    }
+    let code = Worker.guard(spec)
+    if code != 0 { fail reject(guard_problem(code)) }
+    if Worker.spawn(dir, argv_text(args)?, 1) != 1 { fail reject("Не удалось запустить вычислительное ядро") }
+    let end = Worker.millis() + 300000
+    loop {
+        if read_line(100)? == "READY WIDTHS" { return }
+        if Worker.millis() >= end { fail reject("Ядро не готово за пять минут") }
+    }
+}
+
+fn encode_frame(text: str, vocab: i64) -> Vec<i64> needs { Worker } fails { Rejected } {
+    send_line("E 1 0 ${std.enc.hex_str(text)}")?
+    let row = wait_line(120000)?
+    let ids: Vec<i64> = []
+    if row == "OK" { return ids }
+    if !row.starts_with("OK ") { fail reject("Текст не помещается в контекст или содержит недопустимые маркеры") }
+    // Не создаём миллион отдельных строк на длинном контексте.
+    let index: u64 = 3
+    loop {
+        if index >= row.len() { break }
+        let end = std.text.find_byte_in(row, index, row.len(), 32)
+        if end > index {
+            let id = decimal(row[index..end])?
+            if id >= vocab { fail reject("Токен вне словаря") }
+            ids.push(id)
+        }
+        index = end + 1
+    }
+    ids
+}

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+struct Options {
+    command: str, root: str, store: str, sources: Vec<str> = [],
+    profile: str = "", port: i64 = 8080, ctx: str = "", depth: Option<i64> = .None,
+    effort: str = "low", temp: f64 = 1.0, kv: i64 = 0, slots: i64 = 0, layer_slots: str = "",
+    prefix: bool = false, baseline: bool = false, fast: bool = false, draft_head: Option<bool> = .None,
+    tune: Vec<str> = [],
+    fanout: i64 = 1, tail: i64 = 512, sparse: i64 = 0,
+    vision: bool = false, vision_set: bool = false, grid: i64 = 32, jsonl: bool = false, with_tokens: bool = false, profiles: bool = false,
+    in_scope: bool = false, download: bool = false, wizard: bool = false, open_chat: bool = false,
+}
+
+fn number(s: str) -> f64 fails { Rejected } {
+    let n = std.num.parse_f64(s) ?? { fail reject("Некорректное число") }
+    if !std.f64.is_finite(n) { fail reject("Нужно конечное число") }
+    n
+}
+
+fn cli(args: Vec<str>, home: str) -> Options fails { Rejected } {
+    if args.is_empty() { fail reject("Ожидалась команда") }
+    let root = if std.os.target() is .Windows { "$home/HoshiroEngine" } else { "$home/.local/share/hoshiro" }
+    let o = Options { command: args[0].clone(), root: root.clone(), store: "$root/models" }
+    let i: u64 = 1
+    loop {
+        if i >= args.len() { break }
+        let key = args[i]
+        i = i + 1
+        if o.command == "import" && rooted(key) {
+            o.sources.push(key.clone())
+            continue
+        }
+        match key {
+            "--json" => {},
+            "--no-browser" => { o.open_chat = false },
+            "--open-browser" => { o.open_chat = true },
+            "--wizard" => { o.wizard = true },
+            "--download" => { o.download = true },
+            "--no-vision" => { o.vision = false
+                o.vision_set = true },
+            "--prefix" => { o.prefix = true },
+            "--baseline" => { o.baseline = true },
+            "--fast" => { o.fast = true },
+            "--in-scope" => { o.in_scope = true },
+            "--draft-head" => { o.draft_head = .Some(true) },
+            "--no-draft-head" => { o.draft_head = .Some(false) },
+            "--profiles" => { o.profiles = true },
+            "--jsonl" => { o.jsonl = true },
+            "--tokens" => { o.with_tokens = true },
+            "--vision" => { o.vision = true
+                o.vision_set = true },
+            _ => {
+                if i == args.len() { fail reject("Пропущено значение аргумента. См. --help") }
+                let v = args[i]
+                match key {
+                    "--runtime-root" => { o.root = v.clone() },
+                    "--source" => { o.sources.push(v.clone()) },
+                    "--store" => { o.store = v.clone() },
+                    "--image-grid" => { o.grid = decimal(v)? },
+                    "--fanout" => { o.fanout = decimal(v)? },
+                    "--fanout-tail" => { o.tail = decimal(v)? },
+                    "--sparse" => { o.sparse = decimal(v)? },
+                    "--tune" => { o.tune.push(v.clone()) },
+                    "--profile" => { o.profile = v.clone() },
+                    "--port" => { o.port = decimal(v)? },
+                    "--ctx-size" => { o.ctx = v.clone() },
+                    "--depth" => { o.depth = .Some(decimal(v)?) },
+                    "--effort" => { o.effort = v.clone() },
+                    "--temperature" => { o.temp = number(v)? },
+                    "--kv-bits" => {
+                        o.kv = decimal(v)?
+                        if o.kv == 0 { fail reject("Нулевой формат KV") }
+                    },
+                    "--slots" => {
+                        o.slots = decimal(v)?
+                        if o.slots == 0 { fail reject("Нулевое число слотов") }
+                    },
+                    "--layer-slots" => { o.layer_slots = v.clone() },
+                    _ => fail reject("Неизвестный параметр. См. --help"),
+                }
+                i = i + 1
+            },
+        }
+    }
+    if o.wizard && (o.command != "setup" || !o.profile.is_empty() || o.vision_set) {
+        fail reject("Запустите setup --wizard без явного профиля и флагов зрения")
+    }
+    if o.open_chat && (!(std.os.target() is .Windows) || o.command != "serve") {
+        fail reject("--open-browser доступен для serve на Windows")
+    }
+    if o.download && o.command != "prepare" { fail reject("--download разрешён только с prepare") }
+    if !o.sources.is_empty() && o.command != "setup" && o.command != "prepare" && o.command != "import" && o.command != "pull" {
+        fail reject("--source доступен только для подключения весов")
+    }
+    for path in o.sources {
+        if !rooted(path) { fail reject("Для --source укажите абсолютный путь") }
+    }
+    if !rooted(o.root) || !rooted(o.store) { fail reject("Нужны абсолютные пути") }
+    if o.fanout < 1 || o.fanout > 4 || o.tail < 1 || o.tail > 32768 { fail reject("Недопустимый размер группы или частного окна") }
+    if o.grid < 8 || o.grid > 32 || o.grid % 4 != 0 { fail reject("--image-grid должен быть от 8 до 32 с шагом 4") }
+    if o.sparse > 2 { fail reject("Допустимы --sparse 0, 1 или 2") }
+    if o.port < 1 || o.port > 65535 { fail reject("Недопустимый порт") }
+    if o.temp < 0.0 || o.temp > 5.0 { fail reject("Температура выборки вне диапазона") }
+    if o.kv != 0 && o.kv != 4 && o.kv != 8 && o.kv != 16 && o.kv != 32 { fail reject("Недопустимый формат KV") }
+    if o.slots != 0 && (o.slots < 32 || o.slots > 256 || o.layer_slots != "") { fail reject("Нужен один режим кеша и от 32 до 256 слотов") }
+    if o.effort != "low" && o.effort != "off" && o.effort != "medium" && o.effort != "high" && o.effort != "xhigh" {
+        fail reject("Режим рассуждения вне диапазона")
+    }
+    if !o.layer_slots.is_empty() {
+        let map = std.text.strip_prefix(o.layer_slots, "prefer:") ?? o.layer_slots.clone()
+        let slots = map.split(",")
+        if slots.len() != 40 { fail reject("Ожидалось 40 слоёв V4") }
+        for item in slots {
+            let n = decimal(item)?
+            if n < 1 || n > 256 { fail reject("Неверное количество слотов V4") }
+        }
+    }
+    o
+}
+
+fn defaults(mut o: Options, registry: std.json.Value) fails { Rejected } {
+    let key = word(registry, "default", "qwen4-mid-12gb")?
+    if o.profile.is_empty() { o.profile = key.clone() }
+    if o.profile == key {
+        if o.depth is .None { o.depth = field(registry, "depth").as_i64() }
+        if o.draft_head is .None { o.draft_head = field(registry, "head").as_bool() }
+        if !o.vision_set { o.vision = flag(registry, "vision", false)? }
+    }
+}
+
+fn request_for(o: Options, model: Model, machine: Machine) -> Request fails { Rejected } {
+    let mid = model.family == "qwen4"
+    if o.fanout > 1 && o.vision { fail reject("Групповой запуск не поддерживает изображения") }
+    if o.fanout > 1 && model.family != "glimmer" { fail reject("Группы доступны только у Glimmer") }
+    if o.sparse != 0 && (mid || o.fanout > 1) { fail reject("Параметр --sparse недоступен для этого профиля") }
+    if !mid && (!o.tune.is_empty() || o.kv == 32 || o.prefix || o.slots != 0 || !o.layer_slots.is_empty()) {
+        fail reject("Выбранные параметры предназначены для семейства Qwen4")
+    }
+    if (o.draft_head ?? false) && model.family != "glimmer" { fail reject("Голова драфтера доступна у Glimmer") }
+    if o.fast && (o.baseline || (model.id != "glimmer-v3-low" && model.id != "inkling-2-mini" && model.id != "qwen38-low")) {
+        fail reject("Ускоренный вариант недоступен для этого профиля")
+    }
+    let ctx_size = o.ctx.clone()
+    if mid && (o.vision || o.prefix || o.baseline || (o.kv != 0 && o.kv != 4)) {
+        if ctx_size == "auto" { fail reject("Авто 1М требует текстовый профиль, KV4 без --prefix и --baseline") }
+        if ctx_size == "" { ctx_size = "4096" }
+    }
+    Request { machine: machine.clone(), profile: model.key.clone(), ctx_size, depth: o.depth }
+}
+
+fn usage_text() -> str {
+    "HoshiroEngine 0.5.2 · Blood · Linux и Windows x86_64\n  hoshiro serve [--profile ИМЯ] [--port 8080] [--ctx-size auto|ЧИСЛО]\n  hoshiro plan | config | probe | doctor | verify | models [--profiles] [--vision]\n  hoshiro setup [--wizard | --profile ИМЯ]       Настроить модель, DFlash2 и проектор по шагам\n  hoshiro import --profile ИМЯ /папка/или/файл [/другой/путь]\n  hoshiro prepare [--source ПУТЬ] [--download]   Подключить без диалога\n  hoshiro pull [--profile ИМЯ]         Скачать недостающие файлы и проверить\n  hoshiro remove [--profile ИМЯ]       Снять регистрацию, сохранив GGUF\n  hoshiro render [--jsonl] [--tokens]   Чтение сообщений JSON из stdin\n  hoshiro tokenize [--jsonl]           Объект JSON с полем content\n\n  --effort off|low|medium|high|xhigh   --temperature 0..5\n  --depth ЧИСЛО   --kv-bits 4|8|16|32   --slots 32..256   --layer-slots КАРТА\n  --fanout 1..4   --fanout-tail 1..32768   --sparse 0|1|2\n  --tune ПУТЬ   --prefix   --baseline   --fast   --draft-head   --no-draft-head\n  --vision | --no-vision   --image-grid 8|12|16|20|24|28|32\n  --runtime-root ПУТЬ   --store ПУТЬ   --json   --no-browser   --open-browser (Windows)\n\nЛокальный API и веб-чат. В режиме --vision доступно одно изображение на запрос. Веса подключаются из реестра.\n"
+}

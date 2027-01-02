@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+extern service Http {
+    @target(os: "windows")
+    fn browser(port: i32) -> i32 = "hs_browser"
+    fn bind(port: i32) -> i32 = "hs_bind"
+    fn begin() -> i32 = "hs_begin"
+    fn unbind() = "hs_unbind"
+    fn next(ms: i32, mut data: [u8], mut fd: i32) -> i32 = "hs_next"
+    fn body(fd: i32, mut data: [u8]) -> i32 = "hs_body"
+    fn send(fd: i32, data: [u8]) -> i32 = "hs_send"
+    fn gone(fd: i32) -> i32 = "hs_gone"
+    fn finish(fd: i32) = "hs_finish"
+}
+
+struct Route { code: i32 = 200, message: str = "", path: str = "", length: u64 = 0, post: bool = false }
+
+fn bad(code: i32, message: str) -> Route { Route { code, message: message.clone() } }
+
+fn route(header: str, port: i64, long: bool) -> Route {
+    let rows = header.split("\r\n")
+    if rows.len() < 3 || rows.len() > 103 { return bad(400, "Неверные заголовки") }
+    let parts = rows[0].split(" ")
+    if parts.len() != 3 || !parts[1].starts_with("/") || (parts[2] != "HTTP/1.1" && parts[2] != "HTTP/1.0") {
+        return bad(400, "Некорректная строка запроса")
+    }
+    let post = parts[0] == "POST"
+    if !post && parts[0] != "GET" { return bad(405, "Допустимы GET и POST") }
+    let path = parts[1].split("?")[0].clone()
+    let host = ""
+    let origin = ""
+    let length: u64 = 0
+    let content_type = ""
+    let seen: Vec<str> = []
+    for i in 1..rows.len() {
+        let line = rows[i]
+        if line == "" { break }
+        let pair = std.text.split_once(line, ":") ?? { return bad(400, "Неверный заголовок") }
+        let key = std.text.ascii_lower_str(pair.before)
+        let value = pair.after.trim()
+        if key.is_empty() || key.trim() != key || value.is_empty() && key == "origin" {
+            return bad(400, "Неверный заголовок")
+        }
+        for j in 0..line.len() {
+            if (line.byte(j) < 32 && line.byte(j) != 9) || line.byte(j) == 127 { return bad(400, "Ошибка заголовка") }
+        }
+        if key == "host" || key == "origin" || key == "content-length" || key == "content-type" {
+            if seen.contains(key) { return bad(400, "Повтор заголовка") }
+            seen.push(key.clone())
+        }
+        match key {
+            "host" => { host = value.clone() },
+            "origin" => { origin = value.clone() },
+            "content-length" => {
+                let n = decimal(value) ?? { return bad(400, "Неверный Content-Length") }
+                length = n.to_u64()
+            },
+            "content-type" => { content_type = std.text.ascii_lower_str(value.split(";")[0].trim()) },
+            "transfer-encoding" | "content-encoding" => return bad(415, "Ожидается несжатый application/json"),
+            "expect" => return bad(417, "Expect не поддерживается"),
+            _ => {},
+        }
+    }
+    if (host != "127.0.0.1:$port" && host != "localhost:$port") || (origin != "" && origin != "http://$host") {
+        return bad(403, "Только локальные запросы")
+    }
+    if post {
+        if path != "/v1/chat/completions" && path != "/v1/completions" && path != "/tokenize" && path != "/apply-template" {
+            return bad(404, "Путь не найден")
+        }
+        if content_type != "application/json" { return bad(415, "Нужен application/json") }
+        let limit: u64 = if long { 16777216 } else { 2097152 }
+        if length == 0 || length > limit { return bad(413, "Неверная длина запроса") }
+    } else if length > 0 { return bad(400, "Тело GET не поддерживается") }
+    Route { path, length, post }
+}
+
+fn reason(code: i32) -> str {
+    match code {
+        200 => "OK", 400 => "Bad Request", 403 => "Forbidden", 404 => "Not Found",
+        405 => "Method Not Allowed", 413 => "Content Too Large", 415 => "Unsupported Media Type",
+        417 => "Expectation Failed", 429 => "Too Many Requests", 503 => "Service Unavailable",
+        _ => "Internal Server Error",
+    }
+}
+
+fn headers(fd: i32, code: i32, mime: str, length: Option<u64>) -> bool needs { Http } {
+    let extra = if length is .Some(n) { "Content-Length: $n\r\n" } else { "" }
+    let head = "HTTP/1.1 $code ${reason(code)}\r\nContent-Type: $mime; charset=utf-8\r\n$extra"
+    head.push("Cache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n")
+    head.push("Content-Security-Policy: default-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n")
+    Http.send(fd, head) == 1
+}
+
+fn reply(fd: i32, status: i32, kind: str, body: str) needs { Http } {
+    if headers(fd, status, kind, .Some(body.len())) { let _ = Http.send(fd, body) }
+}
+
+fn api_error(fd: i32, code: i32, message: str) needs { Http } {
+    let kind = if code < 500 { "invalid_request_error" } else { "server_error" }
+    reply(fd, code, "application/json", "{\"error\":{\"message\":${quote(message)},\"type\":\"$kind\",\"code\":$code}}")
+}
+
+fn request_body(fd: i32, length: u64) -> std.json.Value needs { Http } fails { Rejected } {
+    let bytes = Vec.filled<u8>(length, 0)
+    if Http.body(fd, mut bytes) != 1 { fail reject("Не получен весь запрос") }
+    let s = std.text.from_utf8(bytes) ?? { fail reject("Ожидался JSON в UTF-8") }
+    object(s)?
+}
+
+fn receive(ms: i32, port: i64, large: bool, mut buffer: Vec<u8>, mut fd: i32)
+    -> Route needs { Http } fails { Rejected } {
+    let n = Http.next(ms, mut buffer, mut fd)
+    if n < 0 { fail reject("Ошибка слушающего сокета") }
+    if n == 0 { return Route { code: 0 } }
+    let text = std.text.from_utf8_slice(buffer.view_of()[0..n.to_u64()]) ?? { return bad(400, "Неверный заголовок") }
+    route(text, port, large)
+}
+
+test "HTTP разрешает только локальное происхождение и однозначную длину" {
+    let h = "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:8123\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: 42\r\n"
+    assert route("$h\r\n", 8123, false).length == 42
+    assert route("$h\r\n", 8124, false).code == 403
+    assert route("${h}Origin: https://example.com\r\n\r\n", 8123, false).code == 403
+    assert route("${h}Content-Length: 45\r\n\r\n", 8123, true).code == 400
+    assert route("${h}Transfer-Encoding: chunked\r\n\r\n", 8123, false).code == 415
+    assert route("${h}Host: localhost:8123\r\n\r\n", 8123, false).code == 400
+    assert route("${h.replace("42", "2097153")}\r\n", 8123, false).code == 413
+    assert route("${h.replace("42", "2097153")}\r\n", 8123, true).code == 200
+}

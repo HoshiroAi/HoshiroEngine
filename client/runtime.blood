@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+extern service Native {
+    @target(os: "windows")
+    fn program(mut out: [u8]) -> i32 = "hs_program"
+    fn fetch(path: [u8], url: [u8], bytes: u64, hash: [u8]) -> i32 = "hs_fetch"
+    fn private_files() = "hs_private_files"
+    fn resolve(path: [u8], mut out: [u8]) -> i32 = "hs_resolve"
+    fn signature(pem: [u8], doc: [u8], sig: [u8]) -> i32 = "hs_signature"
+    fn file(path: [u8], bytes: u64, hash: [u8], weight: i32, full: i32) -> i32 = "hs_file"
+}
+
+// Принимаем только локальные пути. Поддерживаем обе записи разделителя
+// Windows, отбрасываем относительные пути дисков и альтернативные потоки.
+fn rooted(path: str) -> bool {
+    if std.os.target() is .Windows {
+        if path.len() < 3 || path.byte(1) != 58 || (path.byte(2) != 47 && path.byte(2) != 92) { return false }
+        let letter = path.byte(0)
+        if !(letter >= 65 && letter <= 90 || letter >= 97 && letter <= 122) { return false }
+        for i in 2..path.len() {
+            if path.byte(i) < 32 || path.byte(i) == 58 { return false }
+        }
+        return true
+    }
+    path.starts_with("/")
+}
+
+fn program_path() -> str needs { Native } fails { Rejected } {
+    if std.os.target() is .Windows {
+        let path = Vec.filled<u8>(4096, 0)
+        let n = Native.program(mut path)
+        if n < 1 { fail reject("Не удалось определить путь к программе") }
+        std.text.from_utf8(path.slice(0, n.to_u64())) ?? { fail reject("Не удалось прочитать путь Windows") }
+    } else { absolute("/proc/self/exe")? }
+}
+
+fn sha256(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+fn absolute(path: str) -> str needs { Native } fails { Rejected } {
+    let dst = Vec.filled<u8>(4096, 0)
+    let n = Native.resolve(path, mut dst)
+    if n < 1 { fail reject("Каталог или файл не найден") }
+    std.text.from_utf8(dst.slice(0, n.to_u64())) ?? { fail reject("Нужен путь в UTF-8") }
+}
+
+fn local_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Rejected } {
+    std.sys.Fs.read_regular_bounded_nofollow(path, limit) ?? { fail reject("Недоступен обязательный файл") }
+}
+
+fn local_text(path: str, limit: u64) -> str needs { std.sys.Fs } fails { Rejected } {
+    local_bytes(path, limit)?.to_str() ?? { fail reject("Ожидался файл UTF-8") }
+}
+
+@derive(Copy)
+enum FileCheck { SignedComponent, WeightSize, WeightHash }
+
+fn validate_file(path: str, item: std.json.Value, check: FileCheck) needs { Native } fails { Rejected } {
+    let weight = !(check is .SignedComponent)
+    let full = !(check is .WeightSize)
+    let key = if weight { "bytes" } else { "size" }
+    let bytes = field(item, key).as_u64() ?? { fail reject("Отсутствует размер файла") }
+    let hash = std.enc.hex_decode_vec(word(item, "sha256", "")?) ?? { fail reject("Некорректный SHA-256") }
+    let w: i32 = if weight { 1 } else { 0 }
+    let f: i32 = if full { 1 } else { 0 }
+    if Native.file(path, bytes, hash, w, f) != 1 {
+        if weight { fail reject("Нет файла весов или он не соответствует каталогу. Проверьте регистрацию") }
+        fail reject("Нарушена целостность компонента ядра")
+    }
+}
+
+// Отдельная поставка содержит только исполняемые модули, библиотеки, лицензии
+// и статический интерфейс. Не исполняем скрипты из установленного пакета.
+fn native_files() -> Vec<str> {
+    if std.os.target() is .Windows {
+        return [
+            "LICENSE", "LICENSE-BINARY.txt", "NOTICE", "NOTICE-runtime", "sbom.json",
+            "hoshiro-mid-cli.exe", "hoshiro-family-cli.exe", "hoshiro-tokenizer.exe",
+            "index.html", "app.js", "v4.js", "style.css",
+            "cublas64_13.dll", "cublasLt64_13.dll", "cudart64_13.dll",
+        ]
+    }
+    [
+        "LICENSE", "NOTICE", "NOTICE-runtime", "sbom.json", "hoshiro-mid-cli", "hoshiro-family-cli",
+        "hoshiro-tokenizer", "index.html", "app.js", "v4.js", "style.css", "libcrypto.so.4",
+        "libcublas.so.13", "libcublasLt.so.13", "libcudart.so.13", "libgcc_s.so.1",
+        "libpcre2-8.so.0", "libstdc++.so.6",
+    ]
+}
+
+fn verified_runtime(root: str, audit: bool) -> str needs { Native, std.sys.Fs } fails { Rejected } {
+    // В переносимой поставке все файлы лежат рядом с клиентом. В общей
+    // установке current указывает на выбранный комплект. Для сравнения
+    // доступен подписанный контроль 0.5.1 через явный --runtime-root.
+    let portable = std.sys.Fs.exists("$root/native.version") ?? { fail reject("Ошибка доступа к версии") }
+    let dir = absolute(if portable { root.clone() } else { "$root/current" })?
+    let win = std.os.target() is .Windows
+    let os = if win { "win32" } else { "linux" }
+    if !rooted(dir) || dir.contains(if win { ";" } else { ":" }) { fail reject("Недопустимый путь к библиотекам") }
+    let trusted = local_bytes("$root/trusted.pub", 16384)?
+    let data = local_bytes("$dir/manifest.json", 65536)?
+    let sig = local_bytes("$dir/manifest.sig", 16384)?
+    if sha256(trusted.view_of()) != "5707fc821e2fc377c9783c5a437d607260e0984afaa820bca023eb9844e325ef" {
+        fail reject("Не подтверждена подпись пакета")
+    }
+    let status = Native.signature(trusted.view_of(), data.view_of(), sig.view_of())
+    if status < 0 { fail reject("Требуется системная libcrypto.so.3 или libcrypto.so.4") }
+    if status != 1 {
+        fail reject("Не подтверждена подпись пакета")
+    }
+    let meta = object(data.to_str() ?? { fail reject("Ошибка манифеста") })?
+    let version = word(meta, "version", "")?
+    let stable = version == "0.5.2"
+    if word(meta, "backend", "")? != "rtx" || word(meta, "os", "")? != os ||
+        word(meta, "cpu", "")? != "x86_64" || word(meta, "model_catalog", "")? != "catalog-v4-1" ||
+        (!stable && (portable || (version != "0.5.1" && !(audit && version == "0.5.0")))) || word(meta, "release_tag", "")? != "v$version" ||
+        word(meta, "channel", "")? != "stable" {
+        fail reject("Нужно совместимое ядро $os x86_64 RTX")
+    }
+    let files = field(meta, "files")
+    let required = native_files()
+    if stable {
+        if word(meta, "compute_version", "")? != "0.5.1" || word(meta, "runtime_layout", "")? != "blood-v1" {
+            fail reject("Неизвестный формат поставки")
+        }
+        let clients: Vec<str> = if win { ["hoshiro.exe", "Models.exe", "start.cmd", "setup.cmd", "Hoshiro.ico"] }
+            else { ["hoshiro", "launch.sh", "rollback.sh", "LICENSE-BINARY.txt"] }
+        for f in clients { required.push(f.clone()) }
+        for f in ["catalog.json", "native.version", "trusted.pub", "README.md"] { required.push(f.clone()) }
+    }
+    // Включая лицензии и клиент предыдущей версии при откате.
+    if files is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let f = keys.get(i)
+            if !required.contains(f) { required.push(f.clone()) }
+        }
+    }
+    for name in required {
+        if name.starts_with("/") || name.contains("..") || name.contains("\\") || name.contains(":") {
+            fail reject("Недопустимый путь в манифесте")
+        }
+        let item = field(files, name)
+        validate_file("$dir/$name", item, .SignedComponent) ?? { fail reject("Не прошла проверка файла $name") }
+    }
+    dir
+}
+
+fn read_registry(store: str) -> std.json.Value needs { std.sys.Fs } fails { Rejected } {
+    let path = "$store/profiles-v4.json"
+    let exists = std.sys.Fs.exists(path) ?? { fail reject("Ошибка доступа к реестру") }
+    if !exists { return object(r#"{"default":"qwen4-mid-12gb","files":{}}"#)? }
+    let record = object(local_text(path, 1048576)?)?
+    let files = field(record, "files")
+    if !files.is_object() { fail reject("Неверный реестр весов") }
+    if files is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys.get(i).len() != 64 || !std.enc.is_lower_hex(keys.get(i)) ||
+                !rooted(values.get(i).as_str() ?? "") {
+                fail reject("Неверная запись весов")
+            }
+        }
+    }
+    record
+}
+
+struct Model {
+    key: str, id: str, label: str, title: str, family: str, vocab: i64,
+    weights: str = "", second: str = "", draft: str = "", head: str = "", projector: str = "",
+}
+
+fn identify(catalog: std.json.Value, key: str) -> Model fails { Rejected } {
+    let spec = field(field(catalog, "profiles"), key)
+    let id = word(spec, "model", key)?
+    let title = match id {
+        "qwen4-v4-mid" => "Qwen4 V4-Mid",
+        "qwen4-v4-low" => "Qwen4 V4-Low",
+        "qwen4-v4-high" => "Qwen4 V4-High",
+        "glimmer-v3-low" => "Muse Glimmer 1.5 30B V3-Low",
+        "glimmer-v3-mid" => "Muse Glimmer 1.5 30B V3-Mid v2",
+        "glimmer-v3-high" => "Muse Glimmer 1.5 30B V3-High",
+        "inkling-2-mini" => "Inkling 2 Mini",
+        "qwen38-low" => "Qwen3.8 27B Low",
+        "qwen38-mid" => "Qwen3.8 27B Mid",
+        _ => fail reject("Неизвестный профиль"),
+    }
+    let family = id.split("-")[0].clone()
+    let vocab: i64 = match family {
+        "glimmer" => 202048, "inkling" => 200058, _ => 248320,
+    }
+    let label = "hoshiro-$id"
+    Model { key: key.clone(), id, label, title, family, vocab }
+}
+
+fn registered(catalog: std.json.Value, model: Model, registry: std.json.Value, role: str, full: bool)
+    -> str needs { Native } fails { Rejected } {
+    let roles = field(field(catalog, "models"), model.id)
+    let name = word(roles, role, "")?
+    let item = field(field(catalog, "files"), name)
+    let sha = word(item, "sha256", "")?
+    let path = word(field(registry, "files"), sha, "")?
+    if path.is_empty() { fail reject("Сначала подключите веса $role для ${model.title}") }
+    validate_file(path, item, if full { .WeightHash } else { .WeightSize })?
+    path
+}
+
+fn resolve_weights(mut model: Model, registry: std.json.Value, depth: i64, options: Options)
+    needs { Native } fails { Rejected } {
+    let catalog = object(catalog_text())?
+    let full = options.command == "doctor" || model.family != "qwen4"
+    model.weights = registered(catalog, model, registry, "model", full)?
+    if model.family == "qwen4" { model.second = registered(catalog, model, registry, "model_2", full)? }
+    if options.vision { model.projector = registered(catalog, model, registry, "mmproj", true)? }
+    if depth > 0 {
+        model.draft = registered(catalog, model, registry, "draft", full)?
+        if options.draft_head ?? false { model.head = registered(catalog, model, registry, "draft_head", full)? }
+    }
+}

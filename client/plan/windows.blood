@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace hoshiro
+
+// Вариант ABI для Windows x64. Все размеры буферов задаются в единицах WinAPI.
+extern service Win {
+    @target(os: "windows")
+    fn memory(@ptr mut fields: [u64]) -> i32 = "GlobalMemoryStatusEx"
+    @target(os: "windows")
+    fn version(@ptr mut info: [u32]) -> i32 = "RtlGetVersion"
+    @target(os: "windows")
+    fn directory(@ptr mut path: [u16], count: u32) -> u32 = "GetSystemDirectoryW"
+    @target(os: "windows")
+    fn system(@ptr mut info: [u64]) = "GetNativeSystemInfo"
+}
+
+fn windows_probe() -> Machine needs { Win, std.sys.Process } fails { Rejected } {
+    // SYSTEM_INFO занимает 48 байт. Первый WORD содержит код архитектуры.
+    let system = Vec.filled<u64>(6, 0)
+    Win.system(mut system)
+    if system[0] % 65536 != 9 { fail reject("Требуется Windows x64") }
+    // RTL_OSVERSIONINFOW состоит из пяти DWORD и 128 WCHAR.
+    let version = Vec.filled<u32>(69, 0)
+    version[0] = 276
+    if Win.version(mut version) != 0 { fail reject("Не удалось определить сборку Windows") }
+    // MEMORYSTATUSEX содержит два DWORD и семь DWORDLONG.
+    let stats = Vec.filled<u64>(8, 0)
+    stats[0] = 64
+    if Win.memory(mut stats) == 0 { fail reject("Не удалось прочитать объём RAM") }
+    let path = Vec.filled<u16>(32768, 0)
+    let n = Win.directory(mut path, 32768).to_u64()
+    if n == 0 || n >= path.len() { fail reject("Не определена системная папка Windows") }
+    let dir = std.sys.utf16_to_utf8(path.slice(0, n)) ?? { fail reject("Некорректный системный путь") }
+    let cards = query_gpu("$dir\\nvidia-smi.exe")?
+    win_machine(version[3], stats[1], stats[2], stats[4], cards)
+}
+
+fn win_machine(build: u32, total: u64, free: u64, commit: u64, devices: Vec<Gpu>) -> Machine {
+    Machine {
+        os: "win32", cpu: "x86_64", windows_build: build.to_i64(),
+        total_ram: (total / 1048576).to_i64(), free_ram: (free / 1048576).to_i64(),
+        ram: (std.num.min(free, commit) / 1048576).to_i64(), gpu: devices.clone(),
+    }
+}

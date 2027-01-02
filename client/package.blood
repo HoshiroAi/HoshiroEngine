@@ -1,0 +1,8 @@
+Package {
+    name: "hoshiro"
+    entry: "hoshiro.main"
+    ffi: Ffi {
+        symbols: ["hs_*", "GlobalMemoryStatusEx", "RtlGetVersion", "GetSystemDirectoryW", "GetNativeSystemInfo"]
+        linux: Link { c_sources: ["native/verify.c", "native/guard.c", "native/worker.c", "native/http.c", "native/download.c", "native/image.c"], include_dirs: ["vendor/include"], lib_dirs: ["vendor/lib"], libs: ["dl", "pthread", "hspng", "hsz", "hsjpeg", "hswebpdemux", "hswebp", "hssharpyuv", "m"] }
+    }
+}
